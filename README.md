@@ -14,6 +14,10 @@ Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`
 
 调试包可直接安装：`app/build/outputs/apk/debug/app-debug.apk`。运行 `:app:assembleRelease` 可生成 `app/build/outputs/apk/release/app-release-unsigned.apk`，需签名后安装。macOS / Linux 上使用 `sh ./gradlew :app:assembleDebug`。首次构建需要联网解析依赖，不需要原 APK 或工程。
 
+版本按北京时间使用 `yyyy.MM.dd`，同日再次发布时追加 `p1`、`p2` 等。`versionCode` 为 `10000000 + 距 2020-01-01 的天数 × 65536 + 当日补丁号`。本地默认用当天日期，也可通过 `-PopengitliteVersion=2026.11.28p1` 指定版本。
+
+手动运行 [Android build](.github/workflows/android-build.yml) 默认上传未签名 Release APK。勾选 `publish` 后，工作流会根据已有标签和 Releases 分配下一版本，用仓库的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 签名，并发布 `OpenGitLite-<版本>.apk`。
+
 最低系统为 **Android 6.0（API 23）**。Android 6/7 使用系统的 `stat`、`lstat`、独占创建与原子重命名处理 Git 文件和锁；Android 8.0 起使用原生 NIO。共享存储不一定支持符号链接或可执行位，新克隆的仓库沿用 JGit 的探测结果。`targetSdk` 为 28，直接安装 APK 后，授予存储权限即可使用原有目录选择器。
 
 界面依赖已迁移到 AndroidX（AppCompat `1.8.0`）。对话框使用 Material Dialogs `3.3.0`，沿用原表单、列表和中文标签。提交头像使用 Coil `3.4.0` 与 OkHttp 网络模块，仍由“显示 Gravatar 头像”设置控制。设备测试使用 `androidx.test:runner:1.7.0`。

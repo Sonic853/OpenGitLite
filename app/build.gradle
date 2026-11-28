@@ -4,6 +4,10 @@ plugins {
 
 import com.android.build.api.instrumentation.InstrumentationScope
 import com.Sonic853.OpenGit.gradle.JGitAndroidCalls
+import com.Sonic853.OpenGit.gradle.OpenGitVersion
+
+def openGitVersion = providers.gradleProperty('opengitliteVersion')
+        .getOrElse(OpenGitVersion.beijingDate())
 
 abstract class PrepareHelpIcons extends Sync {
     @OutputDirectory abstract DirectoryProperty getAssetDirectory()
@@ -12,14 +16,15 @@ abstract class PrepareHelpIcons extends Sync {
 android {
     namespace 'com.Sonic853.OpenGit'
     compileSdk 36
+    buildToolsVersion '36.0.0'
 
     defaultConfig {
         applicationId 'com.Sonic853.OpenGit.Lite'
         minSdk 23
         // Preserve access to user-selected working trees in shared storage.
         targetSdk 28
-        versionCode 1
-        versionName '1.0'
+        versionCode OpenGitVersion.code(openGitVersion)
+        versionName openGitVersion
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

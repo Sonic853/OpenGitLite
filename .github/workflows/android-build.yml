@@ -1,0 +1,123 @@
+name: Android build
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign the APK and publish a GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.publish && 'opengitlite-release' || format('opengitlite-build-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  reserve:
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    # Listing draft releases requires push access.
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - id: version
+        name: Allocate the Beijing version before compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(TZ=Asia/Shanghai date +%Y.%m.%d)
+          tags="$RUNNER_TEMP/opengitlite-tags"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' > "$tags"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' >> "$tags"
+          version=$(java buildSrc/src/main/java/Sonic853/OpenGit/gradle/OpenGitVersion.java "$day" < "$tags")
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: reserve
+    if: ${{ !cancelled() && (!inputs.publish || needs.reserve.result == 'success') }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - id: version
+        env:
+          RESERVED: ${{ needs.reserve.outputs.version }}
+        run: echo "name=${RESERVED:-$(TZ=Asia/Shanghai date +%Y.%m.%d)}" >> "$GITHUB_OUTPUT"
+      - name: Build and verify Android APKs
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          bash gradlew :app:build :app:assembleDebugAndroidTest "-PopengitliteVersion=$VERSION"
+          apk_dir=app/build/outputs/apk
+          code=$(jq -er '.elements[0].versionCode' "$apk_dir/debug/output-metadata.json")
+          for apk in "$apk_dir/debug/app-debug.apk" "$apk_dir/release/app-release-unsigned.apk"; do
+            badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")
+            package=${badging%%$'\n'*}
+            if [[ "$package" != "package: name='com.Sonic853.OpenGit.Lite' versionCode='$code' versionName='$VERSION' "* ]]; then
+              echo "Unexpected version metadata in $apk: $package" >&2
+              exit 1
+            fi
+          done
+      - name: Sign release APK
+        if: inputs.publish
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          : "${KEYSTORE:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${STORE_PASS:?Missing ANDROID_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASS:?Missing ANDROID_KEY_PASSWORD}"
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/opengitlite.keystore.XXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS \
+            --out "OpenGitLite-$VERSION.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify "OpenGitLite-$VERSION.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenGitLite-${{ steps.version.outputs.name }}
+          path: ${{ inputs.publish && format('OpenGitLite-{0}.apk', steps.version.outputs.name) || 'app/build/outputs/apk/release/app-release-unsigned.apk' }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenGitLite-${{ needs.build.outputs.version }}
+      - name: Publish the signed APK at the allocated tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: gh release create "$VERSION" "OpenGitLite-$VERSION.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
