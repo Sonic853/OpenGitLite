@@ -16,7 +16,9 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
-        <activity android:label="@string/title_activity_project" android:name=".activities.ProjectActivity"/>
+        <activity android:label="@string/title_activity_project" android:name=".activities.ProjectActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <activity android:label="@string/manage_credentials" android:name=".activities.CredentialsActivity"/>
+        <activity android:label="@string/add_local_credential" android:name=".activities.CredentialActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:label="@string/title_activity_folder_picker" android:name=".activities.PickerActivity"/>
         <activity android:configChanges="orientation|screenSize" android:label="@string/title_activity_files" android:name=".activities.FilesActivity" android:windowSoftInputMode="adjustResize"/>
         <activity android:label="@string/title_activity_preferences" android:name=".activities.PreferencesActivity"/>

@@ -6,6 +6,8 @@ import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import org.eclipse.jgit.errors.TransportException;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.RemoteSession;
@@ -27,8 +29,8 @@ final class ProjectSshSessionFactory extends JschConfigSessionFactory {
     @Override
     public RemoteSession getSession(URIish uri, CredentialsProvider credentials, FS fs, int timeout)
             throws TransportException {
-        String username = project.getUsername();
-        if (uri.getUser() == null && project.getAuthentication() == Project.PASSWORD
+        String username = project == null ? null : CredentialStorage.getUsername(project);
+        if (uri.getUser() == null && authentication() == Project.PASSWORD
                 && username != null && !username.isEmpty()) {
             uri = uri.setUser(username);
         }
@@ -39,13 +41,26 @@ final class ProjectSshSessionFactory extends JschConfigSessionFactory {
     protected JSch createDefaultJSch(FS fs) throws JSchException {
         JSch jsch = super.createDefaultJSch(fs);
         jsch.setHostKeyRepository(knownHosts(fs.userHome()));
-        if (project.getAuthentication() == Project.PRIVATE_KEY) {
-            String path = project.getPrivateKey();
+        if (authentication() == Project.PRIVATE_KEY) {
+            LocalKey key = project.getPrivateKey();
+            if (key == null) throw new JSchException("未设置私钥文件");
             jsch.removeAllIdentity();
-            jsch.addIdentity(path, CredentialStorage.getPassphrase(path));
+            String phrase = CredentialStorage.getPassphrase(key);
+            try {
+                byte[] bytes = key.privateBytes();
+                try {
+                    jsch.addIdentity(key.name, bytes, null, phrase == null ? null : phrase.getBytes(StandardCharsets.UTF_8));
+                } finally {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+            } catch (IOException | IllegalStateException e) {
+                throw new JSchException("无法读取私钥文件", e);
+            }
         }
         return jsch;
     }
+
+    private int authentication() { return project == null ? Project.NONE : project.getAuthentication(); }
 
     private static synchronized HostKeyRepository knownHosts(File home) throws JSchException {
         if (hostKeys == null) {
@@ -71,10 +86,10 @@ final class ProjectSshSessionFactory extends JschConfigSessionFactory {
         }
         boolean firstConnection = session.getHostKeyRepository().getHostKey(address, null).length == 0;
         session.setConfig("StrictHostKeyChecking", firstConnection ? "no" : "yes");
-        if (project.getAuthentication() == Project.PASSWORD) {
+        if (authentication() == Project.PASSWORD) {
             session.setConfig("PreferredAuthentications", "password,publickey");
             session.setPassword(CredentialStorage.getPassword(project));
-        } else if (project.getAuthentication() == Project.PRIVATE_KEY) {
+        } else if (authentication() == Project.PRIVATE_KEY) {
             session.setConfig("PreferredAuthentications", "publickey");
         }
     }

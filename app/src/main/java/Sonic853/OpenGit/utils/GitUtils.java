@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -32,6 +33,7 @@ import org.eclipse.jgit.lib.ObjectReader;
 import org.eclipse.jgit.lib.ProgressMonitor;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevObject;
 import org.eclipse.jgit.revwalk.RevTag;
@@ -40,6 +42,7 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.SshTransport;
 import org.eclipse.jgit.transport.TransportHttp;
+import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.treewalk.AbstractTreeIterator;
 import org.eclipse.jgit.treewalk.CanonicalTreeParser;
@@ -67,6 +70,27 @@ public class GitUtils {
         cloneRepository(project, progress, false);
     }
 
+    public static void applyAuthor(Project project, Repository repo) {
+        StoredConfig config = repo.getConfig();
+        String author = project.author(config.getString("user", null, "name"));
+        String email = project.email(config.getString("user", null, "email"));
+        if (!author.isEmpty()) config.setString("user", null, "name", author);
+        if (!email.isEmpty()) config.setString("user", null, "email", email);
+    }
+
+    public static RevCommit commit(Project project, String message) throws GitAPIException, IOException {
+        try (Repository repo = getRepository(project)) {
+            applyCommitIdentity(project, repo);
+            return Git.wrap(repo).commit().setMessage(message).call();
+        }
+    }
+
+    public static void applyCommitIdentity(Project project, Repository repo) {
+        applyAuthor(project, repo);
+        LocalKey key = project.getSigningKey();
+        if (key != null) GitSshSigner.configure(repo, key);
+    }
+
     public static void cloneRepository(Project project, ProgressMonitor progress, boolean trustCertificateOnce)
             throws GitAPIException {
         CloneCommand clone = Git.cloneRepository()
@@ -80,6 +104,7 @@ public class GitUtils {
     public static void pullRepository(Project project, ProgressMonitor progress, String remote)
             throws GitAPIException, IOException {
         try (Repository repository = getRepository(project)) {
+            applyCommitIdentity(project, repository);
             PullCommand pull = Git.wrap(repository).pull().setRemote(remote).setProgressMonitor(progress);
             configureTransport(project, pull, false);
             pull.call();
@@ -108,25 +133,56 @@ public class GitUtils {
     }
 
     private static void configureTransport(Project project, TransportCommand<?, ?> command, boolean trustCertificateOnce) {
-        if (project.getAuthentication() == Project.PASSWORD) {
-            String password = CredentialStorage.getPassword(project);
-            command.setCredentialsProvider(new UsernamePasswordCredentialsProvider(
-                    project.getUsername(), password == null ? "" : password));
-        }
         command.setTransportConfigCallback(transport -> {
+            boolean authenticated = usesProjectAuthentication(project, transport.getURI());
+            if (authenticated && project.getAuthentication() == Project.PASSWORD) {
+                String password = CredentialStorage.getPassword(project);
+                transport.setCredentialsProvider(new UsernamePasswordCredentialsProvider(
+                        CredentialStorage.getUsername(project), password == null ? "" : password));
+            }
             if (transport instanceof SshTransport ssh) {
-                ssh.setSshSessionFactory(new ProjectSshSessionFactory(project));
-            } else if (trustCertificateOnce && transport instanceof TransportHttp http) {
+                ssh.setSshSessionFactory(new ProjectSshSessionFactory(authenticated ? project : null));
+            } else if ((authenticated || trustCertificateOnce) && transport instanceof TransportHttp http) {
                 try {
                     URL approved = new URL(project.getUrl());
-                    if ("https".equalsIgnoreCase(approved.getProtocol())) {
-                        http.setHttpConnectionFactory(new CloneRetryConnectionFactory(approved));
-                    }
+                    http.setHttpConnectionFactory(new ProjectHttpConnectionFactory(approved, authenticated, trustCertificateOnce));
                 } catch (MalformedURLException ignored) {
                     // A Git remote alias has no explicit HTTPS origin to approve.
                 }
             }
         });
+    }
+
+    static boolean usesProjectAuthentication(Project project, URIish target) {
+        if (target.getHost() == null || project.getAuthentication() == Project.NONE) return false;
+        try {
+            URIish origin = new URIish(project.getUrl());
+            String scheme = transportScheme(target);
+            if (!scheme.equals(transportScheme(origin)) || !target.getHost().equalsIgnoreCase(origin.getHost())
+                    || port(target, scheme) != port(origin, scheme)) return false;
+            String username = CredentialStorage.getUsername(project);
+            if (target.getUser() != null && username != null && !target.getUser().equals(username)) return false;
+            return "ssh".equals(scheme) || (project.getAuthentication() == Project.PASSWORD
+                    && ("http".equals(scheme) || "https".equals(scheme)));
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static String transportScheme(URIish uri) {
+        String scheme = uri.getScheme();
+        return scheme == null || "git+ssh".equals(scheme) || "ssh+git".equals(scheme)
+                ? "ssh" : scheme.toLowerCase(Locale.ROOT);
+    }
+
+    private static int port(URIish uri, String scheme) {
+        if (uri.getPort() > 0) return uri.getPort();
+        return switch (scheme) {
+            case "ssh" -> 22;
+            case "https" -> 443;
+            case "http" -> 80;
+            default -> -1;
+        };
     }
 
     public static String getFilePattern(Project project, File file) throws IOException {

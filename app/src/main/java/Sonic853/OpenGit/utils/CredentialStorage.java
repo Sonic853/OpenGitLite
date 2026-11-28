@@ -1,9 +1,7 @@
 package com.Sonic853.OpenGit.utils;
 
-import android.annotation.SuppressLint;
-import android.content.Context;
-import android.util.Log;
-import android.view.LayoutInflater;
+import android.app.Activity;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -12,144 +10,175 @@ import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.dialogs.AppDialog;
-import com.jcraft.jsch.JSch;
-import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.KeyPair;
-import java.io.File;
-import java.util.HashMap;
+import com.jcraft.jsch.JSchException;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.transport.RemoteConfig;
+import org.eclipse.jgit.transport.URIish;
 
 public class CredentialStorage {
-    private static Map<String, String> mPasswords = new HashMap<>();
-    private static Map<String, String> mPassphrases = new HashMap<>();
+    private static final Map<String, String> passwords = new ConcurrentHashMap<>();
+    private static final Map<String, String> usernames = new ConcurrentHashMap<>();
+    private static final Map<String, String> passphrases = new ConcurrentHashMap<>();
 
     public interface CredentialListener {
         void credentialsSet();
-
         void invalidPrivateKey();
     }
 
-    private static String generateServerKey(Project project) {
-        return project.getUrl() + "|" + project.getUsername();
+    private static String passwordKey(Project p) {
+        return p.getId() + ":" + p.authenticationSource().id + ":" + p.getUrl() + "|" + p.getUsername();
     }
 
-    public static String getPassword(Project project) {
-        if (project.getPassword() != null && !project.getPassword().trim().equals("")) {
-            return project.getPassword();
-        }
-        String serverKey = generateServerKey(project);
-        if (mPasswords.containsKey(serverKey)) {
-            return mPasswords.get(serverKey);
-        }
-        return null;
+    public static String getPassword(Project p) {
+        return p.passwordSource().sealedPassword == null ? passwords.get(passwordKey(p)) : p.getPassword();
     }
 
-    public static void setPassword(Project project, String password) {
-        if (password != null && !password.trim().equals("")) {
-            String serverKey = generateServerKey(project);
-            mPasswords.put(serverKey, password);
-        }
+    static String getUsername(Project p) {
+        String username = p.getUsername();
+        return TextUtils.isEmpty(username) ? usernames.get(passwordKey(p)) : username;
     }
 
-    @SuppressLint({"InflateParams"})
-    public static void checkCredentials(final Context context, final Project project, final CredentialListener listener) {
-        if (project.getAuthentication() == 0) {
-            listener.credentialsSet();
-        }
-        if (project.getAuthentication() == 1) {
-            String password = getPassword(project);
-            if (password == null || password.trim().equals("")) {
-                LayoutInflater inflater = LayoutInflater.from(context);
-                final View dialogPassword = inflater.inflate(R.layout.dialog_password, null);
-                new AppDialog(context)
-                        .title(R.string.title_enter_password)
-                        .icon(R.drawable.ic_key)
-                        .customView(dialogPassword, false)
-                        .negativeButton(R.string.button_cancel)
-                        .positiveButton(R.string.button_ok, () -> {
-                            EditText input = dialogPassword.findViewById(R.id.text_password);
-                            CheckBox checkSavePassword = dialogPassword.findViewById(R.id.check_save_password);
-                            if (checkSavePassword.isChecked()) {
-                                ProjectsDataSource datasource = new ProjectsDataSource(context);
-                                datasource.open();
-                                datasource.updatePassword(Integer.toString(project.getId()), input.getText().toString());
-                                datasource.close();
-                            }
-                            setPassword(project, input.getText().toString());
-                            listener.credentialsSet();
-                        })
-                        .show();
-            } else {
-                listener.credentialsSet();
+    public static void checkRemoteCredentials(Activity activity, Project project, String remote, boolean push,
+            CredentialListener listener) {
+        try (Repository repo = GitUtils.getRepository(project)) {
+            RemoteConfig config = new RemoteConfig(repo.getConfig(), remote);
+            List<URIish> urls = push && !config.getPushURIs().isEmpty() ? config.getPushURIs() : config.getURIs();
+            for (URIish url : urls) {
+                if (GitUtils.usesProjectAuthentication(project, url)) {
+                    promptForAuthentication(activity, project, listener);
+                    return;
+                }
             }
+            listener.credentialsSet();
+        } catch (Exception e) {
+            Toast.makeText(activity, R.string.error_read_config, Toast.LENGTH_LONG).show();
         }
-        if (project.getAuthentication() == 2) {
-            final File privateKey = new File(project.getPrivateKey());
-            if (!privateKey.exists()) {
-                Toast.makeText(context, R.string.error_key_not_found, Toast.LENGTH_SHORT).show();
+    }
+
+    public static void checkCredentials(Activity activity, Project project, CredentialListener listener) {
+        try {
+            if (!GitUtils.usesProjectAuthentication(project, new URIish(project.getUrl()))) {
+                listener.credentialsSet();
                 return;
             }
-            try {
-                JSch jsch = new JSch();
-                final KeyPair keyPair = KeyPair.load(jsch, privateKey.getAbsolutePath());
-                if (keyPair.isEncrypted()) {
-                    String passphrase = getPassphrase(privateKey.getAbsolutePath());
-                    if (passphrase == null || passphrase.trim().equals("")) {
-                        LayoutInflater inflater2 = LayoutInflater.from(context);
-                        final View dialogPassword2 = inflater2.inflate(R.layout.dialog_passphrase, null);
-                        new AppDialog(context)
-                                .title(R.string.title_enter_passphrase)
-                                .icon(R.drawable.ic_key)
-                                .customView(dialogPassword2, false)
-                                .negativeButton(R.string.button_cancel)
-                                .positiveButton(R.string.button_unlock, () -> {
-                                    String enteredPassphrase = ((EditText) dialogPassword2.findViewById(R.id.text_passphrase)).getText().toString();
-                                    keyPair.decrypt(enteredPassphrase);
-                                    if (keyPair.isEncrypted()) {
-                                        checkCredentials(context, project, listener);
-                                    } else {
-                                        setPassphrase(privateKey.getAbsolutePath(), enteredPassphrase);
-                                        listener.credentialsSet();
-                                    }
-                                })
-                                .show();
-                    } else {
-                        keyPair.decrypt(passphrase);
-                        if (keyPair.isEncrypted()) {
-                            removePassphrase(privateKey.getAbsolutePath());
-                            checkCredentials(context, project, listener);
-                        } else {
-                            setPassphrase(privateKey.getAbsolutePath(), passphrase);
-                            listener.credentialsSet();
+        } catch (URISyntaxException e) {
+            Toast.makeText(activity, R.string.error_read_config, Toast.LENGTH_LONG).show();
+            return;
+        }
+        promptForAuthentication(activity, project, listener);
+    }
+
+    private static void promptForAuthentication(Activity activity, Project project, CredentialListener listener) {
+        if (project.getAuthentication() == Project.PRIVATE_KEY) {
+            unlockKey(activity, project.getPrivateKey(), listener::credentialsSet, listener::invalidPrivateKey);
+            return;
+        }
+        boolean needUser = TextUtils.isEmpty(getUsername(project));
+        boolean needPassword = project.passwordSource().sealedPassword == null && !passwords.containsKey(passwordKey(project));
+        if (project.getAuthentication() == Project.PASSWORD && (needUser || needPassword)) {
+            View form = activity.getLayoutInflater().inflate(R.layout.dialog_password, null);
+            EditText login = form.findViewById(R.id.text_login);
+            EditText secret = form.findViewById(R.id.text_password);
+            login.setVisibility(needUser ? View.VISIBLE : View.GONE);
+            secret.setVisibility(needPassword ? View.VISIBLE : View.GONE);
+            new AppDialog(activity).title(needUser ? R.string.enter_git_login : R.string.title_enter_password).icon(R.drawable.ic_key)
+                    .customView(form, false).negativeButton(R.string.button_cancel)
+                    .positiveButton(R.string.button_ok, () -> {
+                        String username = needUser ? login.getText().toString().trim() : null;
+                        String password = needPassword ? secret.getText().toString() : null;
+                        if (needUser && username.isEmpty()) {
+                            Toast.makeText(activity, R.string.error_username_required, Toast.LENGTH_LONG).show();
+                            return;
                         }
+                        if (((CheckBox) form.findViewById(R.id.check_save_password)).isChecked()) {
+                            try (ProjectsDataSource db = new ProjectsDataSource(activity).open()) {
+                                if (!db.savePromptLogin(project, username, password)) {
+                                    Toast.makeText(activity, R.string.credential_changed, Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                            } catch (RuntimeException e) {
+                                Toast.makeText(activity, R.string.error_save_credential, Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                        }
+                        if (username != null) usernames.put(passwordKey(project), username);
+                        if (password != null) passwords.put(passwordKey(project), password);
+                        listener.credentialsSet();
+                    }).show();
+            return;
+        }
+        listener.credentialsSet();
+    }
+
+    public static void unlockKey(Activity activity, LocalKey key, Runnable ready, Runnable invalid) {
+        if (key == null) {
+            invalid.run();
+            return;
+        }
+        tryUnlock(activity, key, getPassphrase(key), ready, invalid);
+    }
+
+    private static void tryUnlock(Activity activity, LocalKey key, String passphrase, Runnable ready, Runnable invalid) {
+        new Thread(() -> {
+            try {
+                KeyPair pair = key.load();
+                boolean unlocked;
+                try {
+                    unlocked = !pair.isEncrypted() || (passphrase != null && pair.decrypt(passphrase));
+                } finally {
+                    pair.dispose();
+                }
+                if (unlocked && passphrase != null) passphrases.put(key.cacheKey(), passphrase);
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (unlocked) {
+                        ready.run();
+                        return;
                     }
-                } else {
-                    listener.credentialsSet();
-                }
-            } catch (JSchException e) {
-                if (e.getMessage().contains("invalid privatekey")) {
-                    listener.invalidPrivateKey();
-                }
-            } catch (Exception e2) {
-                Log.e("Pocket Git", "", e2);
+                    passphrases.remove(key.cacheKey());
+                    View form = activity.getLayoutInflater().inflate(R.layout.dialog_passphrase, null);
+                    EditText input = form.findViewById(R.id.text_passphrase);
+                    if (passphrase != null) input.setError(activity.getString(R.string.incorrect_passphrase));
+                    new AppDialog(activity).title(R.string.title_enter_passphrase).message(key.name)
+                            .customView(form, false).negativeButton(R.string.button_cancel)
+                            .positiveButton(R.string.button_unlock,
+                                    () -> tryUnlock(activity, key, input.getText().toString(), ready, invalid)).show();
+                });
+            } catch (Exception e) {
+                activity.runOnUiThread(() -> {
+                    if (!activity.isDestroyed() && !activity.isFinishing()) invalid.run();
+                });
             }
+        }, "Unlock SSH key").start();
+    }
+
+    static String getPassphrase(LocalKey key) { return passphrases.get(key.cacheKey()); }
+    public static byte[] publicKey(LocalKey key, String comment) throws IOException, JSchException {
+        KeyPair pair = key.load();
+        try {
+            if (pair.isEncrypted() && !pair.decrypt(getPassphrase(key))) throw new IOException("请先解锁私钥");
+            if (pair.getPublicKeyBlob() == null) throw new IOException("无法读取公钥");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            pair.writePublicKey(out, comment);
+            return out.toByteArray();
+        } finally {
+            pair.dispose();
         }
     }
-
-    static String getPassphrase(String path) {
-        return mPassphrases.get(path);
-    }
-
-    private static void setPassphrase(String path, String passphrase) {
-        mPassphrases.put(path, passphrase);
-    }
-
-    private static void removePassphrase(String path) {
-        mPassphrases.remove(path);
-    }
-
     public static void removePassword(Project project) {
-        String serverKey = generateServerKey(project);
-        mPasswords.remove(serverKey);
+        passwords.remove(passwordKey(project));
+        usernames.remove(passwordKey(project));
+    }
+    public static void clearSessions() {
+        passwords.clear();
+        usernames.clear();
+        passphrases.clear();
     }
 }

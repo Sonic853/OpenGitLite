@@ -3,7 +3,6 @@ package com.Sonic853.OpenGit.activities;
 import android.annotation.SuppressLint;
 import android.app.SearchManager;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.AsyncTask;
@@ -80,7 +79,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.PatternSyntaxException;
-import org.eclipse.jgit.api.CommitCommand;
 import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.DeleteBranchCommand;
 import org.eclipse.jgit.api.Git;
@@ -106,6 +104,7 @@ import org.eclipse.jgit.treewalk.FileTreeIterator;
 import org.eclipse.jgit.treewalk.filter.PathFilter;
 import org.eclipse.jgit.util.FS;
 import static com.afollestad.materialdialogs.actions.DialogActionExtKt.setActionButtonEnabled;
+import static com.Sonic853.OpenGit.utils.GitUtils.getRepository;
 
 public class FilesActivity extends UpdatableActivity {
     private static final String STATE_CURRENT_FOLDER = "current_folder";
@@ -117,6 +116,7 @@ public class FilesActivity extends UpdatableActivity {
     private ListView mListFiles;
     private Project mProject;
     private Status mStatus;
+    private boolean committing;
 
     public static String getMimeType(String url) {
         String type = null;
@@ -172,7 +172,7 @@ public class FilesActivity extends UpdatableActivity {
             public void onDrawerClosed(View view) {
                 super.onDrawerClosed(view);
                 try {
-                    Repository repository = FilesActivity.this.getRepository(FilesActivity.this.mProject);
+                    Repository repository = getRepository(FilesActivity.this.mProject);
                     String currentBranch = repository.getFullBranch();
                     if (currentBranch.startsWith("refs/heads/")) {
                         FilesActivity.this.getSupportActionBar().setTitle(FilesActivity.this.mProject.getName() + " (" + currentBranch.substring(11) + ")");
@@ -347,6 +347,18 @@ public class FilesActivity extends UpdatableActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (mProject != null) {
+            try (ProjectsDataSource db = new ProjectsDataSource(this).open()) {
+                Project updated = db.getProject(Integer.toString(mProject.getId()));
+                if (updated == null) {
+                    finish();
+                    return;
+                }
+                if (!updated.getLocalPath().equals(mProject.getLocalPath())) mCurrentFolder = new File(updated.getLocalPath());
+                mProject = updated;
+                getSupportActionBar().setTitle(updated.getName());
+            }
+        }
         initializeBranches();
         refreshFiles(false);
     }
@@ -609,27 +621,6 @@ public class FilesActivity extends UpdatableActivity {
         return dialog;
     }
 
-    private Repository getRepository(Project project) throws IOException {
-        Repository repository = GitUtils.getRepository(project);
-        loadConfig(repository);
-        return repository;
-    }
-
-    protected void loadConfig(Repository repository) {
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
-        StoredConfig config = repository.getConfig();
-        String author = config.getString("user", null, "name");
-        String email = config.getString("user", null, "email");
-        if (author == null || author.trim().equals("")) {
-            author = preferences.getString("pref_default_author", "");
-        }
-        if (email == null || email.trim().equals("")) {
-            email = preferences.getString("pref_default_email", "");
-        }
-        config.setString("user", null, "name", author);
-        config.setString("user", null, "email", email);
-    }
-
     private void refreshFiles(boolean useCache) {
         if (!useCache || this.mStatus == null) {
             refreshStatus();
@@ -680,7 +671,7 @@ public class FilesActivity extends UpdatableActivity {
             @Override
             protected Boolean doInBackground(Void... params) {
                 try {
-                    Repository repository = FilesActivity.this.getRepository(FilesActivity.this.mProject);
+                    Repository repository = getRepository(FilesActivity.this.mProject);
                     Git git = new Git(repository);
                     FilesActivity.this.mStatus = git.status().call();
                     repository.close();
@@ -866,7 +857,7 @@ public class FilesActivity extends UpdatableActivity {
         }
         switch (item.getItemId()) {
             case R.id.action_author:
-                optionSetAuthor();
+                startActivity(new Intent(this, ProjectActivity.class).putExtra("id", Integer.toString(mProject.getId())));
                 break;
             case R.id.action_create_branch:
                 optionCreateBranch();
@@ -975,8 +966,8 @@ public class FilesActivity extends UpdatableActivity {
                 .customView(dialogTag, false)
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.button_create, () -> {
-                    try {
-                        Repository repository = getRepository(mProject);
+                    try (Repository repository = getRepository(mProject)) {
+                        GitUtils.applyAuthor(mProject, repository);
                         String name = ((EditText) dialogTag.findViewById(R.id.text_name)).getText().toString().trim();
                         String message = ((EditText) dialogTag.findViewById(R.id.text_message)).getText().toString().trim();
                         TagCommand tag = new Git(repository).tag().setName(name);
@@ -1107,8 +1098,8 @@ public class FilesActivity extends UpdatableActivity {
                 .customView(dialogCreateStash, false)
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.button_create, () -> {
-                    try {
-                        Repository repository = getRepository(mProject);
+                    try (Repository repository = getRepository(mProject)) {
+                        GitUtils.applyAuthor(mProject, repository);
                         StashCreateCommand stashCommand = new Git(repository).stashCreate()
                                 .setIncludeUntracked(((CheckBox) dialogCreateStash.findViewById(R.id.check_include_untracked)).isChecked());
                         String message = ((EditText) dialogCreateStash.findViewById(R.id.text_message)).getText().toString().trim();
@@ -1119,59 +1110,9 @@ public class FilesActivity extends UpdatableActivity {
                         if (revCommit == null) {
                             Toast.makeText(this, R.string.message_nothing_to_stash, Toast.LENGTH_SHORT).show();
                         }
-                        repository.close();
                         refreshFiles(false);
                     } catch (Exception e) {
                         Toast.makeText(this, R.string.error_stash_save, Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
-    }
-
-    @SuppressLint({"InflateParams"})
-    private void optionSetAuthor() {
-        String author = null;
-        String email = null;
-        try {
-            Repository repository = getRepository(this.mProject);
-            StoredConfig config = repository.getConfig();
-            author = config.getString("user", null, "name");
-            email = config.getString("user", null, "email");
-            repository.close();
-        } catch (IOException e) {
-            Log.e("Pocket Git", "", e);
-        }
-        LayoutInflater inflater = LayoutInflater.from(this);
-        View dialogAuthor = inflater.inflate(R.layout.dialog_author, null);
-        final EditText editAuthor = (EditText) dialogAuthor.findViewById(R.id.text_author);
-        editAuthor.setText(author);
-        final EditText editEmail = (EditText) dialogAuthor.findViewById(R.id.text_email);
-        editEmail.setText(email);
-        new AppDialog(this)
-                .title(R.string.title_author_data)
-                .icon(R.drawable.ic_author)
-                .customView(dialogAuthor, false)
-                .negativeButton(R.string.button_cancel)
-                .positiveButton(R.string.button_save, () -> {
-                    try {
-                        Repository repository = getRepository(mProject);
-                        StoredConfig config = repository.getConfig();
-                        String newAuthor = editAuthor.getText().toString().trim();
-                        String newEmail = editEmail.getText().toString().trim();
-                        if (newAuthor.isEmpty()) {
-                            config.unset("user", null, "name");
-                        } else {
-                            config.setString("user", null, "name", newAuthor);
-                        }
-                        if (newEmail.isEmpty()) {
-                            config.unset("user", null, "email");
-                        } else {
-                            config.setString("user", null, "email", newEmail);
-                        }
-                        config.save();
-                        repository.close();
-                    } catch (IOException e) {
-                        Log.e("Pocket Git", "", e);
                     }
                 })
                 .show();
@@ -1223,14 +1164,17 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void executePull(final String remote) {
-        CredentialStorage.checkCredentials(this, this.mProject, new CredentialStorage.CredentialListener() {
+        CredentialStorage.checkRemoteCredentials(this, this.mProject, remote, false, new CredentialStorage.CredentialListener() {
             @Override
             public void credentialsSet() {
-                Toast.makeText(FilesActivity.this, getString(R.string.pull_from, remote), Toast.LENGTH_LONG).show();
-                Intent intentPull = new Intent(FilesActivity.this, GitPull.class);
-                intentPull.putExtra("id", Integer.toString(FilesActivity.this.mProject.getId()));
-                intentPull.putExtra("remote", remote);
-                FilesActivity.this.startService(intentPull);
+                Project project = mProject;
+                withSigningKey(project, () -> {
+                    Toast.makeText(FilesActivity.this, getString(R.string.pull_from, remote), Toast.LENGTH_LONG).show();
+                    Intent intent = new Intent(FilesActivity.this, GitPull.class);
+                    intent.putExtra("id", Integer.toString(project.getId()));
+                    intent.putExtra("remote", remote);
+                    startService(intent);
+                });
             }
 
             @Override
@@ -1286,7 +1230,7 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void executeFetch(final String remote) {
-        CredentialStorage.checkCredentials(this, this.mProject, new CredentialStorage.CredentialListener() {
+        CredentialStorage.checkRemoteCredentials(this, this.mProject, remote, false, new CredentialStorage.CredentialListener() {
             @Override
             public void credentialsSet() {
                 Toast.makeText(FilesActivity.this, getString(R.string.fetch_from, remote), Toast.LENGTH_LONG).show();
@@ -1350,7 +1294,7 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void executePush(final String remote) {
-        CredentialStorage.checkCredentials(this, this.mProject, new CredentialStorage.CredentialListener() {
+        CredentialStorage.checkRemoteCredentials(this, this.mProject, remote, true, new CredentialStorage.CredentialListener() {
             @Override
             public void credentialsSet() {
                 Toast.makeText(FilesActivity.this, getString(R.string.push_to, remote), Toast.LENGTH_LONG).show();
@@ -1415,7 +1359,7 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void executePushTags(final String remote) {
-        CredentialStorage.checkCredentials(this, this.mProject, new CredentialStorage.CredentialListener() {
+        CredentialStorage.checkRemoteCredentials(this, this.mProject, remote, true, new CredentialStorage.CredentialListener() {
             @Override
             public void credentialsSet() {
                 Toast.makeText(FilesActivity.this, getString(R.string.push_tags_to, remote), Toast.LENGTH_LONG).show();
@@ -1563,70 +1507,83 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void optionMerge() {
-        try {
-            Repository repository = getRepository(this.mProject);
-            new MergeDialog(this).showDialog(repository).setMergeListener(new MergeDialog.MergeListener() {
-                @Override
-                public void mergeResult(MergeResult result) {
-                    MergeResult.MergeStatus status = result.getMergeStatus();
-                    int message = switch (status) {
-                        case FAST_FORWARD -> R.string.merge_fast_forward;
-                        case FAST_FORWARD_SQUASHED -> R.string.merge_fast_forward_squashed;
-                        case ALREADY_UP_TO_DATE -> R.string.merge_up_to_date;
-                        case FAILED -> R.string.merge_failed;
-                        case MERGED -> R.string.merge_finished;
-                        case MERGED_SQUASHED -> R.string.merge_squashed;
-                        case MERGED_SQUASHED_NOT_COMMITTED -> R.string.merge_squashed_uncommitted;
-                        case CONFLICTING -> R.string.merge_conflicting;
-                        case ABORTED -> R.string.merge_aborted;
-                        case MERGED_NOT_COMMITTED -> R.string.merge_uncommitted;
-                        case NOT_SUPPORTED -> R.string.merge_unsupported;
-                        case CHECKOUT_CONFLICT -> R.string.merge_checkout_conflict;
-                    };
-                    FilesActivity.this.showMessage(getString(message), !status.isSuccessful());
-                    FilesActivity.this.refreshFiles(false);
-                }
+        Project project = mProject;
+        withSigningKey(project, () -> showMerge(project));
+    }
 
-                @Override
-                public void mergeFailed(Exception e) {
-                    Toast.makeText(FilesActivity.this, getString(R.string.error_merge_detail, e.getMessage()), Toast.LENGTH_SHORT).show();
-                }
-            });
-        } catch (Exception e) {
-            Log.e("PocketGit", "", e);
-        }
+    private void showMerge(Project project) {
+        new MergeDialog(this).showDialog(project, new MergeDialog.MergeListener() {
+            @Override
+            public void mergeResult(MergeResult result) {
+                MergeResult.MergeStatus status = result.getMergeStatus();
+                int message = switch (status) {
+                    case FAST_FORWARD -> R.string.merge_fast_forward;
+                    case FAST_FORWARD_SQUASHED -> R.string.merge_fast_forward_squashed;
+                    case ALREADY_UP_TO_DATE -> R.string.merge_up_to_date;
+                    case FAILED -> R.string.merge_failed;
+                    case MERGED -> R.string.merge_finished;
+                    case MERGED_SQUASHED -> R.string.merge_squashed;
+                    case MERGED_SQUASHED_NOT_COMMITTED -> R.string.merge_squashed_uncommitted;
+                    case CONFLICTING -> R.string.merge_conflicting;
+                    case ABORTED -> R.string.merge_aborted;
+                    case MERGED_NOT_COMMITTED -> R.string.merge_uncommitted;
+                    case NOT_SUPPORTED -> R.string.merge_unsupported;
+                    case CHECKOUT_CONFLICT -> R.string.merge_checkout_conflict;
+                };
+                showMessage(getString(message), !status.isSuccessful());
+                refreshFiles(false);
+            }
+
+            @Override
+            public void mergeFailed(Exception e) {
+                Toast.makeText(FilesActivity.this, getString(R.string.error_merge_detail, e.getMessage()), Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     @SuppressLint({"InflateParams"})
     private void commit() {
-        String author = "";
-        String email = "";
-        try {
-            Repository repository = getRepository(this.mProject);
+        if (committing) return;
+        String author, email;
+        try (Repository repository = GitUtils.getRepository(mProject)) {
             StoredConfig config = repository.getConfig();
-            author = config.getString("user", null, "name");
-            email = config.getString("user", null, "email");
-            repository.close();
+            author = mProject.author(config.getString("user", null, "name"));
+            email = mProject.email(config.getString("user", null, "email"));
         } catch (IOException e) {
-            Log.e("Pocket Git", "", e);
+            Toast.makeText(this, R.string.error_read_repository, Toast.LENGTH_LONG).show();
+            return;
         }
         if (author.trim().equals("") || email.trim().equals("")) {
             LayoutInflater inflater = LayoutInflater.from(this);
             View dialogAuthor = inflater.inflate(R.layout.dialog_author, null);
             final EditText editAuthor = (EditText) dialogAuthor.findViewById(R.id.text_author);
             editAuthor.setText(author);
+            editAuthor.setEnabled(author.isEmpty());
             final EditText editEmail = (EditText) dialogAuthor.findViewById(R.id.text_email);
             editEmail.setText(email);
+            editEmail.setEnabled(email.isEmpty());
             new AppDialog(this)
                     .title(R.string.title_author_data)
                     .icon(R.drawable.ic_author)
                     .customView(dialogAuthor, false)
                     .negativeButton(R.string.button_cancel)
                     .positiveButton(R.string.button_save, () -> {
-                        SharedPreferences.Editor edit = PreferenceManager.getDefaultSharedPreferences(this).edit();
-                        edit.putString("pref_default_author", editAuthor.getText().toString().trim());
-                        edit.putString("pref_default_email", editEmail.getText().toString().trim());
-                        edit.apply();
+                        String name = editAuthor.getText().toString().trim();
+                        String address = editEmail.getText().toString().trim();
+                        if (name.isEmpty() || address.isEmpty()) {
+                            Toast.makeText(this, name.isEmpty() ? R.string.error_author_required : R.string.error_email_required,
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        try (Repository repo = GitUtils.getRepository(mProject)) {
+                            StoredConfig config = repo.getConfig();
+                            if (author.isEmpty()) config.setString("user", null, "name", name);
+                            if (email.isEmpty()) config.setString("user", null, "email", address);
+                            config.save();
+                        } catch (IOException e) {
+                            Toast.makeText(this, R.string.error_save_config, Toast.LENGTH_LONG).show();
+                            return;
+                        }
                         commit();
                     })
                     .show();
@@ -1641,16 +1598,9 @@ public class FilesActivity extends UpdatableActivity {
                 .customView(dialogCommit, false)
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.button_ok, () -> {
-                    try {
-                        Repository repo = getRepository(mProject);
-                        CommitCommand commit = new Git(repo).commit();
-                        commit.setMessage(((TextView) dialogCommit.findViewById(R.id.text_message)).getText().toString()).call();
-                        repo.close();
-                        refreshFiles(false);
-                    } catch (IOException | GitAPIException e) {
-                        Toast.makeText(this, getString(R.string.error_commit_detail, e.getMessage()), Toast.LENGTH_SHORT).show();
-                        Log.e("Pocket Git", "", e);
-                    }
+                    String message = ((TextView) dialogCommit.findViewById(R.id.text_message)).getText().toString();
+                    Project project = mProject;
+                    withSigningKey(project, () -> saveCommit(project, message));
                 })
                 .show();
         listStaged.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -1662,6 +1612,32 @@ public class FilesActivity extends UpdatableActivity {
                 }
             }
         });
+    }
+
+    private void withSigningKey(Project project, Runnable ready) {
+        if (project.getSigningKey() == null) ready.run();
+        else CredentialStorage.unlockKey(this, project.getSigningKey(), ready,
+                () -> Toast.makeText(this, R.string.error_key_invalid, Toast.LENGTH_LONG).show());
+    }
+
+    private void saveCommit(Project project, String message) {
+        if (committing) return;
+        committing = true;
+        new Thread(() -> {
+            String error = null;
+            try {
+                GitUtils.commit(project, message);
+            } catch (Exception e) {
+                error = getString(R.string.error_commit_detail, e.getMessage());
+            }
+            String result = error;
+            runOnUiThread(() -> {
+                committing = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (result != null) Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                refreshFiles(false);
+            });
+        }, "Git commit").start();
     }
 
     private List<GitFile> getStagedChanges() {

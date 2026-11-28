@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string-array name="values_authentication">
+    <string-array name="project_authentication">
+        <item>@string/inherit_default</item>
         <item>无</item>
+        <item>@string/label_password</item>
+        <item>@string/label_private_key</item>
+    </string-array>
+    <string-array name="credential_authentication">
         <item>@string/label_password</item>
         <item>@string/label_private_key</item>
     </string-array>

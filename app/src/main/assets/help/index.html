@@ -35,12 +35,15 @@
         HTTPS 地址可以是 <span class="url">https://github.com/user/project.git</span>。</p>
     <p><strong>本地路径</strong>是存放工作区的文件夹。点按路径可用目录选择器更改位置，也可以在设置中更改默认项目路径。
         如果已有本地 Git 仓库，选择包含 <span class="git">.git</span> 的工作目录即可导入。</p>
+    <p>在<strong>设置 → 用户凭证 → 管理凭证</strong>中添加本地凭证，填写作者姓名和电子邮箱，再返回设置选择默认凭证。
+        每个项目可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置全部留空时跟随当前默认凭证；同为密码认证时，用户名和密码也分别继承。</p>
     <p>根据仓库的要求选择<strong>认证方式</strong>：</p>
     <ul>
         <li><strong>无</strong>：匿名访问，适用于允许公开读取的仓库。</li>
         <li><strong>密码</strong>：填写用户名。密码可以留空，应用会在需要时询问。</li>
-        <li><strong>私钥文件</strong>：选择 SSH 私钥。如果私钥已加密，应用会在连接时询问私钥口令。</li>
+        <li><strong>私钥文件</strong>：导入或生成 SSH 私钥，导出公钥后可在 Git 服务器登记。使用加密私钥时，应用会询问口令。</li>
     </ul>
+    <p><strong>签名文件</strong>独立于登录私钥，用于 Git 的 SSH 提交签名。可导入或生成签名密钥，也可导出用于验签的公钥或私钥备份。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
 

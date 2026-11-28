@@ -94,13 +94,6 @@ public class MainActivity extends UpdatableActivity implements ActivityCompat.On
                         Project project = (Project) MainActivity.this.mProjectList.getItemAtPosition((int) ids[0]);
                         Intent intent = new Intent(MainActivity.this, ProjectActivity.class);
                         intent.putExtra("id", Integer.toString(project.getId()));
-                        intent.putExtra("name", project.getName());
-                        intent.putExtra("url", project.getUrl());
-                        intent.putExtra("local_path", project.getLocalPath());
-                        intent.putExtra("authentication", project.getAuthentication());
-                        intent.putExtra("username", project.getUsername());
-                        intent.putExtra("password", project.getPassword());
-                        intent.putExtra("privatekey", project.getPrivateKey());
                         MainActivity.this.startActivityForResult(intent, 2);
                         mode.finish();
                         return true;
@@ -287,7 +280,6 @@ public class MainActivity extends UpdatableActivity implements ActivityCompat.On
                                         createIntent.putExtra("url", urlHTTP);
                                     } else {
                                         createIntent.putExtra("url", urlSSH);
-                                        createIntent.putExtra("authentication", 2);
                                     }
                                     startActivityForResult(createIntent, 1);
                                 }).setOnCancelListener(dialog -> shareHandled = true);
@@ -402,18 +394,7 @@ public class MainActivity extends UpdatableActivity implements ActivityCompat.On
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 1 && resultCode == 1) {
-            ProjectsDataSource dataSource = new ProjectsDataSource(this);
-            dataSource.open();
-            dataSource.createProject(data.getStringExtra("name"), data.getStringExtra("url"), data.getStringExtra("local_path"), data.getIntExtra("authentication", 0), data.getStringExtra("username"), data.getStringExtra("password"), data.getStringExtra("privatekey"));
-            dataSource.close();
-            refreshProjects();
-        }
-        if (requestCode == 2 && resultCode == 1) {
-            ProjectsDataSource dataSource2 = new ProjectsDataSource(this);
-            dataSource2.open();
-            dataSource2.updateProject(data.getStringExtra("id"), data.getStringExtra("name"), data.getStringExtra("url"), data.getStringExtra("local_path"), data.getIntExtra("authentication", 0), data.getStringExtra("username"), data.getStringExtra("password"), data.getStringExtra("privatekey"));
-            dataSource2.close();
+        if ((requestCode == 1 || requestCode == 2) && resultCode == ProjectActivity.RESULT_SAVE) {
             refreshProjects();
         }
     }

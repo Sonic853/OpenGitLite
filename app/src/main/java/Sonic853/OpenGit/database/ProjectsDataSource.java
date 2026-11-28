@@ -5,104 +5,216 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.SQLException;
 import android.database.sqlite.SQLiteDatabase;
+import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.data.Project;
+import com.Sonic853.OpenGit.utils.CredentialCipher;
+import com.Sonic853.OpenGit.utils.CredentialStorage;
+import com.Sonic853.OpenGit.utils.LocalKey;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
-public class ProjectsDataSource {
-    private String[] allColumns = {"id", "name", "url", "local_path", "authentication", "username", "password", "privatekey", "state"};
-    private SQLiteDatabase database;
-    private PocketDbHelper dbHelper;
+public class ProjectsDataSource implements AutoCloseable {
+    private final PocketDbHelper helper;
+    private SQLiteDatabase db;
 
-    public ProjectsDataSource(Context context) {
-        this.dbHelper = new PocketDbHelper(context);
+    public ProjectsDataSource(Context context) { helper = new PocketDbHelper(context); }
+
+    public ProjectsDataSource open() {
+        db = helper.getWritableDatabase();
+        return this;
     }
 
-    public void open() throws SQLException {
-        this.database = this.dbHelper.getWritableDatabase();
+    @Override
+    public void close() { helper.close(); }
+
+    private static String text(Cursor row, String column) {
+        String value = row.getString(row.getColumnIndexOrThrow(column));
+        return value == null ? "" : value;
     }
 
-    public void close() {
-        this.dbHelper.close();
+    private static LocalKey key(Cursor row, String nameColumn, String dataColumn) {
+        String name = text(row, nameColumn);
+        return name.isEmpty() ? null : new LocalKey(name, row.getString(row.getColumnIndexOrThrow(dataColumn)));
+    }
+
+    private static LocalCredential fields(Cursor row) {
+        LocalCredential c = new LocalCredential();
+        c.author = text(row, "author");
+        c.email = text(row, "email");
+        c.authentication = row.getInt(row.getColumnIndexOrThrow("authentication"));
+        c.username = text(row, "username");
+        c.sealedPassword = row.getString(row.getColumnIndexOrThrow("password_cipher"));
+        c.privateKey = key(row, "privatekey", "private_key_data");
+        c.signingKey = key(row, "signing_key", "signing_key_data");
+        return c;
+    }
+
+    private static LocalCredential credential(Cursor row) {
+        LocalCredential c = fields(row);
+        c.id = row.getLong(row.getColumnIndexOrThrow("id"));
+        c.name = text(row, "name");
+        return c;
+    }
+
+    private static ContentValues values(LocalCredential c) {
+        ContentValues v = new ContentValues();
+        v.put("author", c.author);
+        v.put("email", c.email);
+        v.put("authentication", c.authentication);
+        v.put("username", c.authentication == Project.PASSWORD ? c.username : null);
+        v.put("password_cipher", c.authentication == Project.PASSWORD ? c.sealedPassword : null);
+        LocalKey ssh = c.authentication == Project.PRIVATE_KEY ? c.privateKey : null;
+        v.put("privatekey", ssh == null ? null : ssh.name);
+        v.put("private_key_data", ssh == null ? null : ssh.ciphertext);
+        v.put("signing_key", c.signingKey == null ? null : c.signingKey.name);
+        v.put("signing_key_data", c.signingKey == null ? null : c.signingKey.ciphertext);
+        return v;
+    }
+
+    public List<LocalCredential> getCredentials() {
+        List<LocalCredential> credentials = new ArrayList<>();
+        try (Cursor row = db.query("credentials", null, null, null, null, null, "name COLLATE NOCASE, id")) {
+            while (row.moveToNext()) credentials.add(credential(row));
+        }
+        return credentials;
+    }
+
+    /** Zero resolves the current default, never an implicit first credential. */
+    public LocalCredential getCredential(long id) {
+        String where = id > 0 ? "id=?" : "is_default=1";
+        try (Cursor row = db.query("credentials", null, where, id > 0 ? args(id) : null, null, null, null)) {
+            return row.moveToFirst() ? credential(row) : null;
+        }
+    }
+
+    public long saveCredential(LocalCredential c) {
+        ContentValues v = values(c);
+        v.put("name", c.name);
+        long id = c.id;
+        if (id == 0) id = db.insertOrThrow("credentials", null, v);
+        else if (db.update("credentials", v, "id=?", args(id)) == 0) throw new SQLException("凭证已删除");
+        CredentialStorage.clearSessions();
+        return id;
+    }
+
+    public void setDefaultCredential(long id) {
+        db.beginTransaction();
+        try {
+            db.execSQL("UPDATE credentials SET is_default=0 WHERE is_default=1");
+            if (id != 0) {
+                ContentValues v = new ContentValues();
+                v.put("is_default", 1);
+                if (db.update("credentials", v, "id=?", args(id)) == 0) throw new SQLException("凭证已删除");
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        CredentialStorage.clearSessions();
+    }
+
+    public boolean deleteCredential(long id) {
+        int deleted = db.delete("credentials", "id=? AND is_default=0 AND NOT EXISTS"
+                + "(SELECT 1 FROM projects WHERE credential_id=credentials.id)", args(id));
+        if (deleted != 0) CredentialStorage.clearSessions();
+        return deleted != 0;
+    }
+
+    private Project project(Cursor row, Map<Long, LocalCredential> profiles) {
+        long selection = row.getLong(row.getColumnIndexOrThrow("credential_id"));
+        long baseId = Math.max(Project.DEFAULT, selection);
+        if (!profiles.containsKey(baseId)) profiles.put(baseId, getCredential(baseId));
+        return new Project(row.getInt(row.getColumnIndexOrThrow("id")), text(row, "name"), text(row, "url"),
+                text(row, "local_path"), text(row, "state"), selection, fields(row), profiles.get(baseId));
     }
 
     public List<Project> getAllProjects() {
         List<Project> projects = new ArrayList<>();
-        Cursor cursor = this.database.query("projects", this.allColumns, null, null, null, null, "name COLLATE NOCASE");
-        cursor.moveToFirst();
-        while (!cursor.isAfterLast()) {
-            Project project = cursorToProject(cursor);
-            projects.add(project);
-            cursor.moveToNext();
+        Map<Long, LocalCredential> profiles = new HashMap<>();
+        try (Cursor row = db.query("projects", null, null, null, null, null, "name COLLATE NOCASE")) {
+            while (row.moveToNext()) projects.add(project(row, profiles));
         }
-        cursor.close();
         return projects;
     }
 
-    private Project cursorToProject(Cursor cursor) {
-        return new Project(cursor.getInt(0), cursor.getString(1), cursor.getString(2), cursor.getString(3), cursor.getInt(4), cursor.getString(5), cursor.getString(6), cursor.getString(7), cursor.getString(8));
+    private Project findProject(String where, String value) {
+        try (Cursor row = db.query("projects", null, where, new String[]{value}, null, null, null)) {
+            return row.moveToFirst() ? project(row, new HashMap<>()) : null;
+        }
     }
 
-    public void createProject(String name, String url, String localPath, int authentication, String username, String password, String privateKey) {
-        ContentValues values = new ContentValues();
-        values.put("name", name);
-        values.put("url", url);
-        values.put("local_path", localPath);
-        values.put("authentication", Integer.valueOf(authentication));
-        values.put("username", username);
-        values.put("password", password);
-        values.put("privatekey", privateKey);
-        values.put("state", "UNKNOWN");
-        this.database.insert("projects", null, values);
+    public Project getProject(String id) { return findProject("id=?", id); }
+    public Project getProjectFromURL(String url) { return findProject("url=?", url); }
+
+    public long saveProject(String id, String name, String url, String path, long selection, LocalCredential overrides) {
+        ContentValues v = values(selection < 0 ? overrides : new LocalCredential());
+        v.put("name", name);
+        v.put("url", url);
+        v.put("local_path", path);
+        v.put("credential_id", selection);
+        db.beginTransaction();
+        try {
+            if (selection > 0 && getCredential(selection) == null) throw new SQLException("凭证已删除，请重新选择");
+            long result;
+            if (id == null) {
+                v.put("state", Project.STATE_UNKNOWN);
+                result = db.insertOrThrow("projects", null, v);
+            } else {
+                if (db.update("projects", v, "id=?", new String[]{id}) == 0) throw new SQLException("找不到项目");
+                result = Long.parseLong(id);
+            }
+            db.setTransactionSuccessful();
+            CredentialStorage.clearSessions();
+            return result;
+        } finally {
+            db.endTransaction();
+        }
     }
 
-    public void updateProject(String id, String name, String url, String localPath, int authentication, String username, String password, String privateKey) {
-        ContentValues values = new ContentValues();
-        values.put("name", name);
-        values.put("url", url);
-        values.put("local_path", localPath);
-        values.put("authentication", Integer.valueOf(authentication));
-        values.put("username", username);
-        values.put("password", password);
-        values.put("privatekey", privateKey);
-        this.database.update("projects", values, "id = ?", new String[]{id});
+    public void createProject(String name, String url, String path, int auth, String user, String password, String key) {
+        Project project = new Project(0, name, url, path, auth, user, password, key, Project.STATE_UNKNOWN);
+        saveProject(null, name, url, path, Project.INDIVIDUAL, project.overrides);
+    }
+
+    /** A prompt belongs to the credential that requested it, even if settings changed while it was open. */
+    public boolean savePromptLogin(Project prompted, String username, String password) {
+        String projectId = Integer.toString(prompted.getId());
+        db.beginTransaction();
+        try {
+            Project current = getProject(projectId);
+            if (current == null || current.getAuthentication() != Project.PASSWORD
+                    || current.authenticationSource().id != prompted.authenticationSource().id
+                    || !Objects.equals(current.getUsername(), prompted.getUsername())
+                    || !Objects.equals(current.getUrl(), prompted.getUrl())
+                    || !Objects.equals(current.passwordSource().sealedPassword, prompted.passwordSource().sealedPassword)) {
+                return false;
+            }
+            ContentValues v = new ContentValues();
+            if (password != null) v.put("password_cipher", CredentialCipher.sealPassword(password));
+            if (username != null) v.put("username", username);
+            long source = current.authenticationSource().id;
+            if (source > 0) db.update("credentials", v, "id=?", args(source));
+            else db.update("projects", v, "id=?", args(current.getId()));
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     public void deleteProject(Integer id) {
-        this.database.delete("projects", "id = ?", new String[]{Integer.toString(id.intValue())});
-    }
-
-    public Project getProject(String id) {
-        Project project = null;
-        Cursor cursor = this.database.query("projects", this.allColumns, "id = ?", new String[]{id}, null, null, null);
-        cursor.moveToFirst();
-        if (!cursor.isAfterLast()) {
-            project = cursorToProject(cursor);
-        }
-        cursor.close();
-        return project;
-    }
-
-    public Project getProjectFromURL(String url) {
-        Project project = null;
-        Cursor cursor = this.database.query("projects", this.allColumns, "url = ?", new String[]{url}, null, null, null);
-        cursor.moveToFirst();
-        if (!cursor.isAfterLast()) {
-            project = cursorToProject(cursor);
-        }
-        cursor.close();
-        return project;
-    }
-
-    public void updatePassword(String id, String password) {
-        ContentValues values = new ContentValues();
-        values.put("password", password);
-        this.database.update("projects", values, "id = ?", new String[]{id});
+        db.delete("projects", "id=?", args(id));
+        CredentialStorage.clearSessions();
     }
 
     public void updateState(String id, String state) {
-        ContentValues values = new ContentValues();
-        values.put("state", state);
-        this.database.update("projects", values, "id = ?", new String[]{id});
+        ContentValues v = new ContentValues();
+        v.put("state", state);
+        db.update("projects", v, "id=?", new String[]{id});
     }
+
+    private static String[] args(long id) { return new String[]{Long.toString(id)}; }
 }

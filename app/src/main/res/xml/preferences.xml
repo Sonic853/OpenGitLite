@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen
   xmlns:android="http://schemas.android.com/apk/res/android">
-    <PreferenceCategory android:title="@string/pref_author_defaults">
-        <EditTextPreference android:title="@string/label_author_name" android:key="pref_default_author" android:dialogTitle="@string/label_author_name" android:positiveButtonText="@string/button_ok" android:negativeButtonText="@string/button_cancel" />
-        <EditTextPreference android:title="@string/label_email" android:key="pref_default_email" android:dialogTitle="@string/label_email" android:inputType="textEmailAddress" android:positiveButtonText="@string/button_ok" android:negativeButtonText="@string/button_cancel" />
+    <PreferenceCategory android:title="@string/user_credentials">
+        <ListPreference android:title="@string/default_credential" android:key="default_credential"
+            android:dialogTitle="@string/default_credential" android:persistent="false" />
+        <Preference android:title="@string/manage_credentials" android:key="manage_credentials" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/pref_appearance">
         <ListPreference android:title="@string/pref_night_mode" android:dialogTitle="@string/pref_night_mode" android:key="pref_night_mode"

@@ -10,8 +10,12 @@ import android.preference.Preference;
 import android.preference.PreferenceFragment;
 import android.preference.PreferenceGroup;
 import android.preference.PreferenceManager;
+import android.widget.Toast;
 import com.Sonic853.OpenGit.R;
+import com.Sonic853.OpenGit.data.LocalCredential;
+import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.utils.Appearance;
+import java.util.List;
 
 public class PreferencesFragment extends PreferenceFragment implements SharedPreferences.OnSharedPreferenceChangeListener {
     @Override
@@ -19,6 +23,19 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
         super.onCreate(savedInstanceState);
         addPreferencesFromResource(R.xml.preferences);
         initSummary(getPreferenceScreen());
+        findPreference("manage_credentials").setOnPreferenceClickListener(pref -> {
+            startActivity(new Intent(getActivity(), CredentialsActivity.class));
+            return true;
+        });
+        findPreference("default_credential").setOnPreferenceChangeListener((pref, selection) -> {
+            try (ProjectsDataSource db = new ProjectsDataSource(getActivity()).open()) {
+                db.setDefaultCredential(Long.parseLong((String) selection));
+            } catch (android.database.SQLException e) {
+                Toast.makeText(getActivity(), R.string.credential_changed, Toast.LENGTH_LONG).show();
+            }
+            refreshCredentials();
+            return false; // The database, not SharedPreferences, owns the selection.
+        });
         findPreference("pref_default_directory").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
             @Override
             public boolean onPreferenceClick(Preference preference) {
@@ -31,6 +48,34 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
                 return true;
             }
         });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshCredentials();
+    }
+
+    private void refreshCredentials() {
+        ListPreference pref = (ListPreference) findPreference("default_credential");
+        try (ProjectsDataSource db = new ProjectsDataSource(getActivity()).open()) {
+            List<LocalCredential> credentials = db.getCredentials();
+            LocalCredential def = db.getCredential(0);
+            String[] names = new String[credentials.size() + 1];
+            String[] ids = new String[names.length];
+            names[0] = getString(R.string.no_default_credential);
+            ids[0] = "0";
+            for (int i = 0; i < credentials.size(); i++) {
+                names[i + 1] = credentials.get(i).name;
+                ids[i + 1] = Long.toString(credentials.get(i).id);
+            }
+            pref.setEntries(names);
+            pref.setEntryValues(ids);
+            pref.setValue(def == null ? ids[0] : Long.toString(def.id));
+            pref.setEnabled(!credentials.isEmpty());
+            // ListPreference formats its summary: a user-supplied name may itself contain '%'.
+            pref.setSummary(credentials.isEmpty() ? getText(R.string.create_credential_first) : "%s");
+        }
     }
 
     @Override
