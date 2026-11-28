@@ -35,8 +35,9 @@
         HTTPS 地址可以是 <span class="url">https://github.com/user/project.git</span>。</p>
     <p><strong>本地路径</strong>是存放工作区的文件夹。点按路径可用目录选择器更改位置，也可以在设置中更改默认项目路径。
         如果已有本地 Git 仓库，选择包含 <span class="git">.git</span> 的工作目录即可导入。</p>
-    <p>在<strong>设置 → 用户凭证 → 管理凭证</strong>中添加本地凭证，填写作者姓名和电子邮箱，再返回设置选择默认凭证。
+    <p>在<strong>设置 → 用户凭证 → 管理凭证</strong>中点右上角的<strong>＋ → 添加本地凭证</strong>，填写作者姓名和电子邮箱，再返回设置选择默认凭证。
         每个项目可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置中未填写的作者、邮箱和认证信息跟随默认凭证；同为密码认证时，用户名和密码分别继承。</p>
+    <p>在管理凭证页点<strong>＋</strong>左侧的<strong>编辑</strong>。点一行中间的名称可重命名；按住右侧三横线，上下拖动到目标位置后松手即可保存顺序。点左侧红色减号会展开该行的<strong>删除</strong>按钮，点空白处可收起并继续编辑。点删除并确认后才会移除。排列也用于默认凭证和项目的选择列表。删除默认凭证或项目正在使用的凭证前，需先更换相应选择。</p>
     <p>根据仓库的要求选择<strong>认证方式</strong>：</p>
     <ul>
         <li><strong>无</strong>：匿名访问，适用于允许公开读取的仓库。</li>
@@ -51,7 +52,7 @@
     <p>在凭证或项目的 GPG 设置里，点<strong>签名密钥</strong>可按完整指纹选择。默认「自动」优先用第一个可用的签名子密钥，没有时才用可签名的主密钥。保存后，Git 提交和密钥验证页的令牌签名都使用该选择；指定密钥失效时，请重新选择。</p>
     <p><strong>导出 → 导出公钥</strong>可保存文件、分享或复制完整公钥。在 GitHub 上，SSH 签名公钥添加到「New SSH key → Signing Key」；GPG 公钥从 <span class="git">BEGIN PGP PUBLIC KEY BLOCK</span> 到结尾整段粘贴到「New GPG key」。<strong>导出私钥备份</strong>需再次确认。点按<strong>移除</strong>时请核对私钥名称，确认后保存表单才会生效。</p>
     <p>添加 GPG 公钥后，打开该公钥的<strong>密钥验证页</strong>，复制验证令牌。如果添加公钥时已显示令牌，可直接复制。
-        在应用中打开保存对应 GPG 私钥的凭证或项目，点按<strong>验证</strong>，粘贴令牌并点<strong>生成签名</strong>。有口令的私钥需先解锁。
+        在应用中打开保存对应 GPG 私钥的凭证或项目，点按<strong>验证</strong>，粘贴令牌并点<strong>生成签名</strong>。若输入有误，点按提示气泡即可清除提示，已输入的内容会保留。有口令的私钥需先解锁。
         点<strong>复制签名</strong>，将完整签名粘贴回<strong>密钥验证页</strong>的「签名」栏并提交。如果令牌已过期，请从该页复制新令牌后重新签名。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>

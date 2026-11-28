@@ -31,6 +31,9 @@ import java.io.FileNotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.NullProgressMonitor;
@@ -102,11 +105,55 @@ public class LocalCredentialTest {
         checkSigningUpgrade(6);
     }
 
+    @Test
+    public void versionSevenOrderIsPreservedAndMovesAndRenamesOnlyChangeTheList() {
+        checkSigningUpgrade(7);
+        try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
+            assertEquals(Arrays.asList(1L, 7L, 6L), credentialIds(db));
+            assertFalse(db.moveCredentialAfter(1, 1));
+            assertFalse(db.moveCredentialAfter(6, 99));
+            assertFalse(db.moveCredentialAfter(99, 1));
+            assertTrue(db.moveCredentialAfter(6, 0));
+            assertEquals(Arrays.asList(6L, 1L, 7L), credentialIds(db));
+            assertTrue(db.moveCredentialAfter(6, 7));
+            assertEquals(Arrays.asList(1L, 7L, 6L), credentialIds(db));
+            assertTrue(db.moveCredentialAfter(6, 1));
+            assertTrue(db.moveCredentialAfter(1, 6));
+            assertTrue(db.renameCredential(1, "Renamed default"));
+            assertTrue(db.renameCredential(7, "  A new name  "));
+            LocalCredential renamed = db.getCredential(7);
+            assertEquals("A new name", renamed.name);
+            assertEquals("p", renamed.gpgSigningKey.ciphertext);
+            assertEquals("s", renamed.signingKey.ciphertext);
+            assertEquals(1, db.getCredential(0).id);
+            assertEquals("Renamed default", db.getCredential(0).name);
+            assertEquals(1, db.getProject("5").credentialId);
+            assertEquals("Renamed default", db.getProject("5").authenticationSource().name);
+            assertFalse(db.deleteCredential(1));
+            LocalCredential extra = new LocalCredential();
+            extra.name = "AAA";
+            long appended = db.saveCredential(extra);
+            assertEquals(Arrays.asList(6L, 1L, 7L, appended), credentialIds(db));
+            assertTrue(db.deleteCredential(appended));
+        }
+        // A p6 downgrade leaves newer columns intact. Upgrading again must keep the custom order.
+        try (SQLiteDatabase previous = SQLiteDatabase.openOrCreateDatabase(isolated.getDatabasePath(PocketDbHelper.DATABASE_NAME), null)) {
+            previous.setVersion(7);
+        }
+        try (ProjectsDataSource reopened = new ProjectsDataSource(isolated).open()) {
+            assertEquals(Arrays.asList(6L, 1L, 7L), credentialIds(reopened));
+        }
+    }
+
+    private static List<Long> credentialIds(ProjectsDataSource db) {
+        return db.getCredentials().stream().map(c -> c.id).collect(Collectors.toList());
+    }
+
     private void checkSigningUpgrade(int version) {
         try (SQLiteDatabase old = SQLiteDatabase.openOrCreateDatabase(isolated.getDatabasePath(PocketDbHelper.DATABASE_NAME), null)) {
             String fields = "author TEXT,email TEXT,authentication INTEGER DEFAULT -1,username TEXT,"
                     + "password_cipher TEXT,privatekey TEXT,private_key_data TEXT,signing_key TEXT,signing_key_data TEXT";
-            old.execSQL("CREATE TABLE credentials(id INTEGER PRIMARY KEY,name TEXT,is_default INTEGER," + fields + ")");
+            old.execSQL("CREATE TABLE credentials(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,is_default INTEGER DEFAULT 0," + fields + ")");
             old.execSQL("CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,url TEXT,local_path TEXT,state TEXT,"
                     + "credential_id INTEGER,password TEXT," + fields + ")");
             old.execSQL("INSERT INTO credentials(id,name,is_default,signing_key,signing_key_data) VALUES(1,'default',1,'default-key','a')");
@@ -133,10 +180,14 @@ public class LocalCredentialTest {
                         + " VALUES(8,-1,'GPG','project-pgp','g')");
                 old.execSQL("UPDATE projects SET signing_mode='INHERIT',signing_key='inactive',signing_key_data='i' WHERE id=2");
             }
-            if (version == 6) {
+            if (version >= 6) {
                 old.execSQL("UPDATE credentials SET signing_mode='SSH' WHERE id=1");
                 old.execSQL("UPDATE credentials SET signing_mode='' WHERE id=6");
                 old.execSQL("UPDATE projects SET signing_mode='' WHERE id IN (4,5)");
+            }
+            if (version == 7) {
+                old.execSQL("ALTER TABLE credentials ADD COLUMN gpg_signing_fingerprint TEXT");
+                old.execSQL("ALTER TABLE projects ADD COLUMN gpg_signing_fingerprint TEXT");
             }
             old.setVersion(version);
         }
@@ -146,7 +197,7 @@ public class LocalCredentialTest {
             assertEquals(Project.INDIVIDUAL, inherited.credentialId);
             assertEquals("a", inherited.getSigningKey().ciphertext);
             assertEquals(SigningMode.INHERIT, inherited.overrides.signingMode);
-            if (version == 6) {
+            if (version >= 6) {
                 // Only signing_mode is authoritative in v6, even when the older switch differs.
                 assertEquals(SigningMode.GPG, custom.getSigningMode());
                 assertNull(custom.overrides.gpgSigningKey.signingFingerprint);

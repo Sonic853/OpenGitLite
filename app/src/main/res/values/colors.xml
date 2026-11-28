@@ -28,6 +28,7 @@
     <color name="appearance_secondary_text">#626d73</color>
     <color name="appearance_on_primary">#ffffff</color>
     <color name="appearance_icon">#323232</color>
+    <color name="credential_destructive">#cf303c</color>
     <color name="appearance_help_code">#725200</color>
 
     <color name="code_background">#333333</color>

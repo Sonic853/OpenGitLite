@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.Objects;
 
 public class ProjectsDataSource implements AutoCloseable {
+    // Until moved, a newly inserted row's AUTOINCREMENT id places it after all existing positions.
+    private static final String CREDENTIAL_POSITION = "COALESCE(sort_order, id)";
     private final PocketDbHelper helper;
     private SQLiteDatabase db;
 
@@ -87,7 +89,7 @@ public class ProjectsDataSource implements AutoCloseable {
 
     public List<LocalCredential> getCredentials() {
         List<LocalCredential> credentials = new ArrayList<>();
-        try (Cursor row = db.query("credentials", null, null, null, null, null, "name COLLATE NOCASE, id")) {
+        try (Cursor row = db.query("credentials", null, null, null, null, null, CREDENTIAL_POSITION)) {
             while (row.moveToNext()) credentials.add(credential(row));
         }
         return credentials;
@@ -109,6 +111,46 @@ public class ProjectsDataSource implements AutoCloseable {
         else if (db.update("credentials", v, "id=?", args(id)) == 0) throw new SQLException("凭证已删除");
         CredentialStorage.clearSessions();
         return id;
+    }
+
+    public boolean renameCredential(long id, String name) {
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) throw new IllegalArgumentException("请输入凭证名称");
+        ContentValues values = new ContentValues();
+        values.put("name", trimmed);
+        return db.update("credentials", values, "id=?", args(id)) == 1;
+    }
+
+    /** Place the dragged row after the named neighbour (zero means first) in the current database order. */
+    public boolean moveCredentialAfter(long id, long previousId) {
+        db.beginTransaction();
+        try {
+            List<Long> ids = new ArrayList<>(), ranks = new ArrayList<>();
+            try (Cursor rows = db.rawQuery("SELECT id, " + CREDENTIAL_POSITION
+                    + " FROM credentials ORDER BY " + CREDENTIAL_POSITION, null)) {
+                while (rows.moveToNext()) {
+                    ids.add(rows.getLong(0));
+                    ranks.add(rows.getLong(1));
+                }
+            }
+            int from = ids.indexOf(id);
+            if (from < 0) return false;
+            ids.remove(from);
+            int to = 0;
+            if (previousId != 0) {
+                int previous = ids.indexOf(previousId);
+                if (previous < 0) return false;
+                to = previous + 1;
+            }
+            ids.add(to, id);
+            for (int i = Math.min(from, to); i <= Math.max(from, to); i++) {
+                db.execSQL("UPDATE credentials SET sort_order=? WHERE id=?", new Object[]{ranks.get(i), ids.get(i)});
+            }
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     public void setDefaultCredential(long id) {

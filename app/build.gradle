@@ -101,6 +101,7 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.8.0'
     implementation 'androidx.core:core:1.16.0'
     implementation 'androidx.drawerlayout:drawerlayout:1.2.0'
+    implementation 'androidx.recyclerview:recyclerview:1.2.1'
     implementation 'com.google.android.material:material:1.14.0'
     implementation 'com.afollestad.material-dialogs:core:3.3.0'
     implementation 'com.github.castorflex.smoothprogressbar:library:1.1.0'

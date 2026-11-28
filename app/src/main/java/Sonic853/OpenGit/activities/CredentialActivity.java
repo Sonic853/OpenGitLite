@@ -8,7 +8,7 @@ import android.view.MenuItem;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
-import com.Sonic853.OpenGit.dialogs.AppDialog;
+import com.Sonic853.OpenGit.dialogs.DeleteCredentialDialog;
 
 public class CredentialActivity extends CredentialFormActivity {
     private long id;
@@ -61,13 +61,7 @@ public class CredentialActivity extends CredentialFormActivity {
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() != R.id.action_delete) return super.onOptionsItemSelected(item);
-        new AppDialog(this).message(getString(R.string.delete_credential_confirm, text(R.id.edit_name)))
-                .negativeButton(R.string.button_cancel).positiveButton(R.string.button_delete, () -> {
-                    try (ProjectsDataSource db = new ProjectsDataSource(this).open()) {
-                        if (db.deleteCredential(id)) finish();
-                        else toast(R.string.credential_in_use);
-                    }
-                }).show();
+        DeleteCredentialDialog.show(this, id, text(R.id.edit_name), this::finish);
         return true;
     }
 }

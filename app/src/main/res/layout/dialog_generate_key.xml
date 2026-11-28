@@ -16,7 +16,7 @@
     </LinearLayout>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
         android:labelFor="@+id/key_filename" android:text="@string/key_file_name" />
-    <EditText android:id="@id/key_filename" android:layout_width="match_parent" android:layout_height="wrap_content"
+    <com.Sonic853.OpenGit.widgets.ValidationEditText android:id="@id/key_filename" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:inputType="textNoSuggestions" android:importantForAutofill="no" />
     <TextView android:id="@+id/key_comment_label" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:labelFor="@+id/key_comment" android:text="@string/public_key_comment" />
@@ -26,11 +26,11 @@
         android:orientation="vertical" android:visibility="gone">
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:labelFor="@+id/gpg_user_name" android:text="@string/label_author_name" />
-        <EditText android:id="@id/gpg_user_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+        <com.Sonic853.OpenGit.widgets.ValidationEditText android:id="@id/gpg_user_name" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:inputType="textPersonName" android:autofillHints="name" />
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:labelFor="@+id/gpg_user_email" android:text="@string/label_email" />
-        <EditText android:id="@id/gpg_user_email" android:layout_width="match_parent" android:layout_height="wrap_content"
+        <com.Sonic853.OpenGit.widgets.ValidationEditText android:id="@id/gpg_user_email" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:inputType="textEmailAddress" android:autofillHints="emailAddress" />
     </LinearLayout>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -39,6 +39,6 @@
         android:inputType="textPassword" android:saveEnabled="false" android:autofillHints="newPassword" />
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
         android:labelFor="@+id/key_passphrase_confirm" android:text="@string/confirm_key_passphrase" />
-    <EditText android:id="@id/key_passphrase_confirm" android:layout_width="match_parent" android:layout_height="wrap_content"
+    <com.Sonic853.OpenGit.widgets.ValidationEditText android:id="@id/key_passphrase_confirm" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:inputType="textPassword" android:saveEnabled="false" android:autofillHints="newPassword" />
 </LinearLayout>

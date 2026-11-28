@@ -11,7 +11,7 @@ import org.eclipse.jgit.transport.URIish;
 
 public class PocketDbHelper extends SQLiteOpenHelper {
     public static final String DATABASE_NAME = "PocketGit.db";
-    public static final int DATABASE_VERSION = 7;
+    public static final int DATABASE_VERSION = 8;
     private static final String PROJECT_SIGNING_COLUMN = "commit_signing_disabled INTEGER NOT NULL DEFAULT 0";
     private static final String[] GPG_COLUMNS = {"signing_mode TEXT", "gpg_key TEXT", "gpg_key_data TEXT"};
     private static final String GPG_SIGNER_COLUMN = "gpg_signing_fingerprint TEXT";
@@ -28,7 +28,7 @@ public class PocketDbHelper extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT, url TEXT, local_path TEXT, state TEXT,"
                 + "credential_id INTEGER NOT NULL DEFAULT 0, password TEXT, " + PROJECT_SIGNING_COLUMN + ", " + FIELDS + ")");
         db.execSQL("CREATE TABLE IF NOT EXISTS credentials (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,"
-                + "is_default INTEGER NOT NULL DEFAULT 0, " + FIELDS + ")");
+                + "is_default INTEGER NOT NULL DEFAULT 0, sort_order INTEGER, " + FIELDS + ")");
     }
 
     @Override
@@ -56,14 +56,24 @@ public class PocketDbHelper extends SQLiteOpenHelper {
             addColumn(db, "projects", GPG_SIGNER_COLUMN);
             addColumn(db, "credentials", GPG_SIGNER_COLUMN);
         }
+        if (oldVersion < 8 && addColumn(db, "credentials", "sort_order INTEGER")) {
+            // Keep the order users saw before upgrading. New AUTOINCREMENT IDs follow these ranks.
+            try (Cursor rows = db.rawQuery("SELECT id FROM credentials ORDER BY name COLLATE NOCASE, id", null)) {
+                while (rows.moveToNext()) {
+                    db.execSQL("UPDATE credentials SET sort_order=? WHERE id=?",
+                            new Object[]{rows.getPosition() + 1, rows.getLong(0)});
+                }
+            }
+        }
     }
 
-    private static void addColumn(SQLiteDatabase db, String table, String definition) {
+    private static boolean addColumn(SQLiteDatabase db, String table, String definition) {
         // A downgrade leaves newer columns in place. Preserve them when upgrading again.
         try (Cursor columns = db.rawQuery("SELECT * FROM " + table + " LIMIT 0", null)) {
-            if (columns.getColumnIndex(definition.substring(0, definition.indexOf(' '))) >= 0) return;
+            if (columns.getColumnIndex(definition.substring(0, definition.indexOf(' '))) >= 0) return false;
         }
         db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + definition);
+        return true;
     }
 
     private void migrateLegacyProjects(SQLiteDatabase db, int oldVersion) {

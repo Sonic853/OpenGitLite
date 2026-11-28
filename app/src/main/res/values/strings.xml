@@ -180,6 +180,13 @@
     <string name="user_credentials">用户凭证</string>
     <string name="default_credential">默认凭证</string>
     <string name="manage_credentials">管理凭证</string>
+    <string name="add_credential_menu">添加</string>
+    <string name="show_credential_delete">显示“%1$s”的删除按钮</string>
+    <string name="drag_credential">拖动以排列“%1$s”</string>
+    <string name="move_up">上移</string>
+    <string name="move_down">下移</string>
+    <string name="rename_credential">重命名</string>
+    <string name="dismiss_field_error">清除此提示</string>
     <string name="add_local_credential">添加本地凭证</string>
     <string name="edit_local_credential">编辑本地凭证</string>
     <string name="credential_name">凭证名称</string>
