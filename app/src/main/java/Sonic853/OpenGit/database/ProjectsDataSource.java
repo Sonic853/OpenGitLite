@@ -6,9 +6,11 @@ import android.database.Cursor;
 import android.database.SQLException;
 import android.database.sqlite.SQLiteDatabase;
 import com.Sonic853.OpenGit.data.LocalCredential;
+import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.CredentialStorage;
+import com.Sonic853.OpenGit.utils.GpgKey;
 import com.Sonic853.OpenGit.utils.LocalKey;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -49,6 +51,10 @@ public class ProjectsDataSource implements AutoCloseable {
         c.sealedPassword = row.getString(row.getColumnIndexOrThrow("password_cipher"));
         c.privateKey = key(row, "privatekey", "private_key_data");
         c.signingKey = key(row, "signing_key", "signing_key_data");
+        String gpg = text(row, "gpg_key");
+        if (!gpg.isEmpty()) c.gpgSigningKey = new GpgKey(gpg, row.getString(row.getColumnIndexOrThrow("gpg_key_data")));
+        String mode = text(row, "signing_mode");
+        c.signingMode = mode.isEmpty() ? SigningMode.NONE : SigningMode.valueOf(mode);
         return c;
     }
 
@@ -71,6 +77,9 @@ public class ProjectsDataSource implements AutoCloseable {
         v.put("private_key_data", ssh == null ? null : ssh.ciphertext);
         v.put("signing_key", c.signingKey == null ? null : c.signingKey.name);
         v.put("signing_key_data", c.signingKey == null ? null : c.signingKey.ciphertext);
+        v.put("gpg_key", c.gpgSigningKey == null ? null : c.gpgSigningKey.name);
+        v.put("gpg_key_data", c.gpgSigningKey == null ? null : c.gpgSigningKey.ciphertext);
+        v.put("signing_mode", c.signingMode == SigningMode.NONE ? "" : c.signingMode.name());
         return v;
     }
 
@@ -127,8 +136,9 @@ public class ProjectsDataSource implements AutoCloseable {
         long selection = row.getLong(row.getColumnIndexOrThrow("credential_id"));
         long baseId = Math.max(Project.DEFAULT, selection);
         if (!profiles.containsKey(baseId)) profiles.put(baseId, getCredential(baseId));
+        LocalCredential overrides = fields(row);
         return new Project(row.getInt(row.getColumnIndexOrThrow("id")), text(row, "name"), text(row, "url"),
-                text(row, "local_path"), text(row, "state"), selection, fields(row), profiles.get(baseId));
+                text(row, "local_path"), text(row, "state"), selection, overrides, profiles.get(baseId));
     }
 
     public List<Project> getAllProjects() {
@@ -150,7 +160,10 @@ public class ProjectsDataSource implements AutoCloseable {
     public Project getProjectFromURL(String url) { return findProject("url=?", url); }
 
     public long saveProject(String id, String name, String url, String path, long selection, LocalCredential overrides) {
-        ContentValues v = values(selection < 0 ? overrides : new LocalCredential());
+        LocalCredential fields = selection == Project.INDIVIDUAL ? overrides : new LocalCredential();
+        ContentValues v = values(fields);
+        // Older releases still read this flag; the current model uses signing_mode alone.
+        v.put("commit_signing_disabled", fields.signingMode == SigningMode.NONE);
         v.put("name", name);
         v.put("url", url);
         v.put("local_path", path);

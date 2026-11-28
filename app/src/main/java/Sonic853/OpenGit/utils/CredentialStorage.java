@@ -123,30 +123,31 @@ public class CredentialStorage {
             invalid.run();
             return;
         }
-        tryUnlock(activity, key, getPassphrase(key), pair -> null, ignored -> ready.run(), invalid, null);
+        tryUnlock(activity, key, getPassphrase(key), false, ignored -> ready.run(), invalid, null);
     }
 
     public static void readPublicKey(Activity activity, LocalKey key, Consumer<byte[]> ready,
             Runnable invalid, Runnable cancelled) {
-        tryUnlock(activity, key, getPassphrase(key), pair -> encodePublicKey(pair, null), ready, invalid, cancelled);
+        tryUnlock(activity, key, getPassphrase(key), true, ready, invalid, cancelled);
     }
 
-    private interface KeyReader<T> {
-        T read(KeyPair pair) throws IOException;
-    }
-
-    private static <T> void tryUnlock(Activity activity, LocalKey key, String passphrase,
-            KeyReader<T> reader, Consumer<T> ready, Runnable invalid, Runnable cancelled) {
+    private static void tryUnlock(Activity activity, LocalKey key, String passphrase, boolean readPublic,
+            Consumer<byte[]> ready, Runnable invalid, Runnable cancelled) {
         new Thread(() -> {
             try {
-                KeyPair pair = key.load();
                 boolean unlocked;
-                T result;
-                try {
-                    unlocked = !pair.isEncrypted() || (passphrase != null && pair.decrypt(passphrase));
-                    result = unlocked ? reader.read(pair) : null;
-                } finally {
-                    pair.dispose();
+                byte[] result;
+                if (key instanceof GpgKey gpg) {
+                    unlocked = readPublic || gpg.canUnlock(passphrase);
+                    result = readPublic ? gpg.publicBytes() : null;
+                } else {
+                    KeyPair pair = key.load();
+                    try {
+                        unlocked = !pair.isEncrypted() || (passphrase != null && pair.decrypt(passphrase));
+                        result = unlocked && readPublic ? encodePublicKey(pair, null) : null;
+                    } finally {
+                        pair.dispose();
+                    }
                 }
                 if (unlocked && passphrase != null) passphrases.put(key.cacheKey(), passphrase);
                 activity.runOnUiThread(() -> {
@@ -162,7 +163,7 @@ public class CredentialStorage {
                     new AppDialog(activity).title(R.string.title_enter_passphrase).message(key.name)
                             .customView(form, false).negativeButton(R.string.button_cancel, cancelled)
                             .positiveButton(R.string.button_unlock,
-                                    () -> tryUnlock(activity, key, input.getText().toString(), reader, ready, invalid, cancelled))
+                                    () -> tryUnlock(activity, key, input.getText().toString(), readPublic, ready, invalid, cancelled))
                             .show().setOnCancelListener(dialog -> { if (cancelled != null) cancelled.run(); });
                 });
             } catch (Exception e) {
@@ -170,7 +171,7 @@ public class CredentialStorage {
                     if (!activity.isDestroyed() && !activity.isFinishing()) invalid.run();
                 });
             }
-        }, "Unlock SSH key").start();
+        }, "Read credential key").start();
     }
 
     static String getPassphrase(LocalKey key) { return passphrases.get(key.cacheKey()); }
@@ -180,6 +181,7 @@ public class CredentialStorage {
     }
 
     public static byte[] publicKey(LocalKey key, String comment) throws IOException, JSchException {
+        if (key instanceof GpgKey gpg) return gpg.publicBytes();
         KeyPair pair = key.load();
         try {
             if (pair.isEncrypted() && !pair.decrypt(getPassphrase(key))) throw new IOException("请先解锁私钥");

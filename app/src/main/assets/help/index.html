@@ -36,16 +36,18 @@
     <p><strong>本地路径</strong>是存放工作区的文件夹。点按路径可用目录选择器更改位置，也可以在设置中更改默认项目路径。
         如果已有本地 Git 仓库，选择包含 <span class="git">.git</span> 的工作目录即可导入。</p>
     <p>在<strong>设置 → 用户凭证 → 管理凭证</strong>中添加本地凭证，填写作者姓名和电子邮箱，再返回设置选择默认凭证。
-        每个项目可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置全部留空时跟随当前默认凭证；同为密码认证时，用户名和密码也分别继承。</p>
+        每个项目可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置中未填写的作者、邮箱和认证信息跟随默认凭证；同为密码认证时，用户名和密码分别继承。</p>
     <p>根据仓库的要求选择<strong>认证方式</strong>：</p>
     <ul>
         <li><strong>无</strong>：匿名访问，适用于允许公开读取的仓库。</li>
         <li><strong>密码</strong>：填写用户名。密码可以留空，应用会在需要时询问。</li>
         <li><strong>私钥文件</strong>：导入或生成 SSH 私钥，导出公钥后可在 Git 服务器登记。使用加密私钥时，应用会询问口令。</li>
     </ul>
-    <p><strong>签名文件</strong>独立于登录私钥，用于 Git 的 SSH 提交签名。可导入或生成签名密钥，也可导出用于验签的公钥或私钥备份。</p>
-    <p>两处的<strong>生成</strong>均可选择 ECDSA（P-256、P-384、P-521）或 RSA（2048、3072、4096 位），并设置私钥文件名、公钥注释及可选口令。留空文件名会使用建议名称。设置口令后，导出的 OpenSSH 私钥备份也需要该口令才能使用。</p>
-    <p>点按<strong>导出 → 导出公钥</strong>，可以保存 <span class="git">.pub</span> 文件、通过安卓系统分享，或将完整的 OpenSSH 公钥行复制到剪贴板。选择<strong>导出私钥备份</strong>时，可以保存或分享原始私钥文件，需再次确认。</p>
+    <p>凭证的<strong>签名方式</strong>可选<strong>无</strong>、<strong>SSH 提交签名</strong>或 <strong>GPG 提交签名</strong>。选择「无」时不签名，已保存的两类签名密钥和 SSH 登录私钥都会保留。
+        项目的「单独设置」也默认为「无」。选「继承默认凭证」可跟随默认凭证的签名方式和密钥；指定 SSH 或 GPG 时优先使用项目密钥，未选项目密钥时只继承同一类型的密钥。</p>
+    <p>SSH 密钥可生成 ECDSA（P-256、P-384、P-521）或 RSA（2048、3072、4096 位）。GPG 可生成有效期为五年的 Ed25519 或 RSA（3072、4096 位）密钥，也可导入 GnuPG 导出的单个 OpenPGP 私钥（含签名子密钥）。
+        生成 GPG 密钥时分别填写姓名和电子邮箱。应用会预填表单中的作者姓名和邮箱，两项都可修改。用于 GitHub 验签时，使用账户已验证的提交邮箱。生成时可设置文件名和口令，私钥备份保留口令保护。</p>
+    <p><strong>导出 → 导出公钥</strong>可保存文件、分享或复制完整公钥。在 GitHub 上，SSH 签名公钥添加到「New SSH key → Signing Key」；GPG 公钥从 <span class="git">BEGIN PGP PUBLIC KEY BLOCK</span> 到结尾整段粘贴到「New GPG key」。<strong>导出私钥备份</strong>需再次确认。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
 

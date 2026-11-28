@@ -12,8 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /** The credential editor imports key bytes; path-based SSH callers may still supply an external identity. */
-public final class LocalKey {
-    private static final int MAX_KEY_BYTES = 64 * 1024;
+public class LocalKey {
+    static final int MAX_KEY_BYTES = 64 * 1024;
 
     public enum Algorithm {
         ECDSA_P256(KeyPair.ECDSA, 256),
@@ -83,7 +83,7 @@ public final class LocalKey {
         try {
             KeyPair pair = KeyPair.load(new JSch(), bytes, null);
             try {
-                if (forSigning && !pair.isEncrypted() && !GitSshSigner.supports(pair)) {
+                if (forSigning && !pair.isEncrypted() && !GitCommitSigner.supportsSshKey(pair)) {
                     throw new JSchException("不支持此 SSH 签名密钥类型");
                 }
                 return new LocalKey(name, CredentialCipher.seal(bytes, "SSH key"));
@@ -95,7 +95,7 @@ public final class LocalKey {
         }
     }
 
-    private static byte[] readBytes(InputStream input) throws IOException {
+    static byte[] readBytes(InputStream input) throws IOException {
         if (input == null) throw new IOException("无法打开密钥文件");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];

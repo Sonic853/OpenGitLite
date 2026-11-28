@@ -115,6 +115,7 @@ dependencies {
         exclude group: 'com.jcraft', module: 'jsch'
     }
     implementation 'com.github.mwiede:jsch:2.28.8'
+    implementation 'org.bouncycastle:bcpg-jdk15to18:1.87'
     implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
 
     androidTestImplementation 'androidx.test:runner:1.7.0'

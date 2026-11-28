@@ -11,12 +11,14 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.Sonic853.OpenGit.data.LocalCredential;
+import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.database.PocketDbHelper;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.CredentialStorage;
 import com.Sonic853.OpenGit.utils.GitUtils;
+import com.Sonic853.OpenGit.utils.GpgKey;
 import com.Sonic853.OpenGit.utils.KeyShareProvider;
 import com.Sonic853.OpenGit.utils.LocalKey;
 import com.jcraft.jsch.Buffer;
@@ -81,9 +83,90 @@ public class LocalCredentialTest {
     }
 
     @Test
+    public void versionThreeUpgradeKeepsInheritedAndProjectSigningKeys() {
+        checkSigningUpgrade(3);
+    }
+
+    @Test
+    public void versionFourUpgradeKeepsDisabledProjectKey() {
+        checkSigningUpgrade(4);
+    }
+
+    @Test
+    public void versionFiveUpgradeCombinesSigningSwitchAndFormat() {
+        checkSigningUpgrade(5);
+    }
+
+    private void checkSigningUpgrade(int version) {
+        try (SQLiteDatabase old = SQLiteDatabase.openOrCreateDatabase(isolated.getDatabasePath(PocketDbHelper.DATABASE_NAME), null)) {
+            String fields = "author TEXT,email TEXT,authentication INTEGER DEFAULT -1,username TEXT,"
+                    + "password_cipher TEXT,privatekey TEXT,private_key_data TEXT,signing_key TEXT,signing_key_data TEXT";
+            old.execSQL("CREATE TABLE credentials(id INTEGER PRIMARY KEY,name TEXT,is_default INTEGER," + fields + ")");
+            old.execSQL("CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT,url TEXT,local_path TEXT,state TEXT,"
+                    + "credential_id INTEGER,password TEXT," + fields + ")");
+            old.execSQL("INSERT INTO credentials(id,name,is_default,signing_key,signing_key_data) VALUES(1,'default',1,'default-key','a')");
+            old.execSQL("INSERT INTO projects(id,credential_id,state) VALUES(2,-1,'CLONED')");
+            old.execSQL("INSERT INTO projects(id,credential_id,signing_key,signing_key_data) VALUES(3,-1,'project-key','b')");
+            old.execSQL("INSERT INTO projects(id,credential_id) VALUES(4,0),(5,1)");
+            if (version >= 4) {
+                old.execSQL("ALTER TABLE projects ADD COLUMN commit_signing_disabled INTEGER NOT NULL DEFAULT 0");
+                old.execSQL("UPDATE projects SET commit_signing_disabled=1 WHERE id=3");
+            }
+            if (version == 5) {
+                for (String table : new String[]{"projects", "credentials"}) {
+                    old.execSQL("ALTER TABLE " + table + " ADD COLUMN signing_mode TEXT");
+                    old.execSQL("ALTER TABLE " + table + " ADD COLUMN gpg_key TEXT");
+                    old.execSQL("ALTER TABLE " + table + " ADD COLUMN gpg_key_data TEXT");
+                }
+                // Unsigned v5 profiles showed SSH even if no SSH key was configured.
+                old.execSQL("INSERT INTO credentials(id,name,signing_mode,gpg_key,gpg_key_data)"
+                        + " VALUES(6,'unsigned','SSH','dormant-pgp','x')");
+                old.execSQL("INSERT INTO credentials(id,name,signing_mode,signing_key,signing_key_data,gpg_key,gpg_key_data)"
+                        + " VALUES(7,'pgp','GPG','kept-ssh','s','active-pgp','p')");
+                old.execSQL("UPDATE projects SET signing_mode='GPG',gpg_key='project-pgp',gpg_key_data='g' WHERE id=3");
+                old.execSQL("INSERT INTO projects(id,credential_id,signing_mode,gpg_key,gpg_key_data)"
+                        + " VALUES(8,-1,'GPG','project-pgp','g')");
+                old.execSQL("UPDATE projects SET signing_mode='INHERIT',signing_key='inactive',signing_key_data='i' WHERE id=2");
+            }
+            old.setVersion(version);
+        }
+        try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
+            Project inherited = db.getProject("2"), custom = db.getProject("3");
+            assertEquals(Project.STATE_CLONED, inherited.getState());
+            assertEquals(Project.INDIVIDUAL, inherited.credentialId);
+            assertEquals("a", inherited.getSigningKey().ciphertext);
+            assertEquals(SigningMode.INHERIT, inherited.overrides.signingMode);
+            if (version >= 4) {
+                assertEquals(SigningMode.NONE, custom.getSigningMode());
+                assertNull(custom.getSigningKey());
+                custom.overrides.signingMode = SigningMode.SSH;
+            }
+            assertEquals("b", custom.getSigningKey().ciphertext);
+            for (String id : new String[]{"4", "5"}) {
+                Project profile = db.getProject(id);
+                assertEquals("a", profile.getSigningKey().ciphertext);
+                assertEquals(SigningMode.NONE, profile.overrides.signingMode);
+            }
+            if (version == 5) {
+                assertEquals("i", inherited.overrides.signingKey.ciphertext);
+                assertEquals("g", custom.overrides.gpgSigningKey.ciphertext);
+                assertEquals(SigningMode.GPG, db.getProject("8").getSigningMode());
+                assertEquals("g", db.getProject("8").getSigningKey().ciphertext);
+                LocalCredential unsigned = db.getCredential(6), signed = db.getCredential(7);
+                assertEquals(SigningMode.NONE, unsigned.signingMode);
+                assertEquals("x", unsigned.gpgSigningKey.ciphertext);
+                assertEquals(SigningMode.GPG, signed.signingMode);
+                assertEquals("s", signed.signingKey.ciphertext);
+                assertEquals("p", signed.gpgSigningKey.ciphertext);
+            }
+        }
+    }
+
+    @Test
     public void selectionAndBlankOverridesTrackTheDefaultByField() throws Exception {
         try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
             LocalCredential first = passwordCredential("First", "first-user", "first-secret");
+            first.signingMode = SigningMode.SSH;
             first.signingKey = LocalKey.generate("sign", first.email);
             first.id = db.saveCredential(first);
             LocalCredential second = passwordCredential("Second", "second-user", "second-secret");
@@ -91,6 +174,7 @@ public class LocalCredentialTest {
             assertNull(db.getCredential(0));
             db.setDefaultCredential(first.id);
             LocalCredential fields = new LocalCredential();
+            fields.signingMode = SigningMode.INHERIT;
             String customId = Long.toString(db.saveProject(null, "custom", URL, "/custom", Project.INDIVIDUAL, fields));
             String pinned = Long.toString(db.saveProject(null, "pinned", URL, "/fixed", first.id, fields));
             String follows = Long.toString(db.saveProject(null, "default", URL, "/default", Project.DEFAULT, fields));
@@ -124,6 +208,7 @@ public class LocalCredentialTest {
             fields.username = "";
             fields.sealedPassword = CredentialCipher.sealPassword("project-secret");
             fields.signingKey = first.signingKey;
+            fields.signingMode = SigningMode.SSH;
             db.saveProject(customId, "custom", URL, "/custom", Project.INDIVIDUAL, fields);
             assertEquals("second-user", db.getProject(customId).getUsername());
             assertEquals("project-secret", db.getProject(customId).getPassword());
@@ -137,6 +222,56 @@ public class LocalCredentialTest {
         }
     }
 
+    @Test
+    public void individualSigningIsOffByDefaultEvenWhenRepositoryRequestsIt() throws Exception {
+        File work = temp.newFolder("unsigned");
+        try (ProjectsDataSource db = new ProjectsDataSource(isolated).open();
+             Git git = Git.init().setDirectory(work).call()) {
+            LocalCredential base = new LocalCredential();
+            base.name = base.author = "Tester";
+            base.email = "tester@example.invalid";
+            base.authentication = Project.PRIVATE_KEY;
+            base.privateKey = LocalKey.generate("login", base.email);
+            base.signingKey = LocalKey.generate("default-signing", base.email);
+            base.signingMode = SigningMode.SSH;
+            long defaultId = db.saveCredential(base);
+            db.setDefaultCredential(defaultId);
+
+            LocalCredential fields = new LocalCredential();
+            String id = Long.toString(db.saveProject(null, "test", URL, work.getPath(), Project.INDIVIDUAL, fields));
+            Project disabled = db.getProject(id);
+            assertNull(disabled.getSigningKey());
+            assertEquals(base.privateKey.ciphertext, disabled.getPrivateKey().ciphertext);
+            git.getRepository().getConfig().setBoolean("commit", null, "gpgSign", true);
+            git.getRepository().getConfig().save();
+            Files.write(new File(work, "file").toPath(), new byte[]{1});
+            git.add().addFilepattern(".").call();
+            RevCommit commit = GitUtils.commit(disabled, "unsigned");
+            assertEquals(base.email, commit.getCommitterIdent().getEmailAddress());
+            assertNull(commit.getRawGpgSignature());
+            try (Repository reopened = GitUtils.getRepository(disabled)) {
+                assertTrue(reopened.getConfig().getBoolean("commit", null, "gpgSign", false));
+            }
+
+            fields.signingMode = SigningMode.INHERIT;
+            db.saveProject(id, "test", URL, work.getPath(), Project.INDIVIDUAL, fields);
+            Project enabled = db.getProject(id);
+            assertEquals(base.signingKey.ciphertext, enabled.getSigningKey().ciphertext);
+            Files.write(new File(work, "file").toPath(), new byte[]{2});
+            git.add().addFilepattern(".").call();
+            assertNotNull(GitUtils.commit(enabled, "signed").getRawGpgSignature());
+            fields.signingKey = LocalKey.generate("project-signing", base.email);
+            fields.signingMode = SigningMode.NONE;
+            db.saveProject(id, "test", URL, work.getPath(), Project.INDIVIDUAL, fields);
+            db.setDefaultCredential(0);
+            Project saved = db.getProject(id);
+            assertNull(saved.getSigningKey());
+            saved.overrides.signingMode = SigningMode.SSH;
+            db.saveProject(id, "test", URL, work.getPath(), Project.INDIVIDUAL, saved.overrides);
+            assertEquals(fields.signingKey.ciphertext, db.getProject(id).getSigningKey().ciphertext);
+        }
+    }
+
     private static LocalCredential passwordCredential(String name, String login, String password) {
         LocalCredential c = new LocalCredential();
         c.name = c.author = name;
@@ -146,6 +281,79 @@ public class LocalCredentialTest {
         c.sealedPassword = CredentialCipher.sealPassword(password);
         assertNotEquals(password, c.sealedPassword);
         return c;
+    }
+
+    @Test
+    public void gpgAndSshKeysFollowSelectedFormatIndependently() throws Exception {
+        try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
+            LocalCredential base = passwordCredential("Signer", "user", "password");
+            base.signingKey = new LocalKey("default-ssh", "ssh");
+            base.gpgSigningKey = new GpgKey("default-pgp", "pgp");
+            base.signingMode = SigningMode.GPG;
+            base.id = db.saveCredential(base);
+            db.setDefaultCredential(base.id);
+            LocalCredential fields = new LocalCredential();
+            fields.signingMode = SigningMode.INHERIT;
+            String id = Long.toString(db.saveProject(null, "custom", URL, "/work", Project.INDIVIDUAL, fields));
+            assertEquals("pgp", db.getProject(id).getSigningKey().ciphertext);
+            fields.signingMode = SigningMode.SSH;
+            fields.gpgSigningKey = new GpgKey("custom-pgp", "custom");
+            db.saveProject(id, "custom", URL, "/work", Project.INDIVIDUAL, fields);
+            Project project = db.getProject(id);
+            assertEquals("ssh", project.getSigningKey().ciphertext);
+            base.signingKey = null;
+            db.saveCredential(base);
+            try (Git git = Git.init().setDirectory(temp.newFolder("missing-ssh")).call()) {
+                try {
+                    GitUtils.applyCommitIdentity(db.getProject(id), git.getRepository());
+                    fail("The selected SSH format has no signing key");
+                } catch (java.io.IOException expected) {
+                    assertTrue(expected.getMessage().contains("SSH"));
+                }
+            }
+            project.overrides.signingMode = SigningMode.GPG;
+            assertEquals("custom", project.getSigningKey().ciphertext);
+            project.overrides.signingMode = SigningMode.INHERIT;
+            assertEquals("pgp", project.getSigningKey().ciphertext);
+            project.overrides.signingMode = SigningMode.NONE;
+            assertNull(project.getSigningKey());
+        }
+    }
+
+    @Test
+    public void unsignedCredentialDisablesRepositorySigningAndRetainsBothKeys() throws Exception {
+        File work = temp.newFolder("unsigned-profile");
+        try (ProjectsDataSource db = new ProjectsDataSource(isolated).open();
+             Git git = Git.init().setDirectory(work).call()) {
+            LocalCredential profile = passwordCredential("Signer", "", "");
+            profile.signingKey = new LocalKey("saved-ssh", "ssh");
+            profile.gpgSigningKey = new GpgKey("saved-pgp", "pgp");
+            profile.signingMode = SigningMode.NONE;
+            profile.id = db.saveCredential(profile);
+            db.setDefaultCredential(profile.id);
+            git.getRepository().getConfig().setBoolean("commit", null, "gpgSign", true);
+            git.getRepository().getConfig().save();
+            LocalCredential custom = new LocalCredential();
+            custom.signingMode = SigningMode.INHERIT;
+            for (long selection : new long[]{Project.DEFAULT, profile.id, Project.INDIVIDUAL}) {
+                String id = Long.toString(db.saveProject(null, "test", URL, work.getPath(), selection, custom));
+                Project project = db.getProject(id);
+                assertEquals(SigningMode.NONE, project.getSigningMode());
+                assertNull(project.getSigningKey());
+                Files.write(new File(work, "file").toPath(), id.getBytes(StandardCharsets.US_ASCII));
+                git.add().addFilepattern(".").call();
+                assertNull(GitUtils.commit(project, "unsigned " + id).getRawGpgSignature());
+                if (selection == Project.INDIVIDUAL) {
+                    project.overrides.signingMode = SigningMode.SSH;
+                    assertEquals("ssh", project.getSigningKey().ciphertext);
+                    project.overrides.signingMode = SigningMode.GPG;
+                    assertEquals("pgp", project.getSigningKey().ciphertext);
+                }
+            }
+            try (Git reopened = Git.open(work)) {
+                assertTrue(reopened.getRepository().getConfig().getBoolean("commit", null, "gpgSign", false));
+            }
+        }
     }
 
     @Test
@@ -225,6 +433,7 @@ public class LocalCredentialTest {
         assertArrayEquals(CredentialStorage.publicKey(key, "tester"), CredentialStorage.publicKey(imported, "tester"));
         LocalCredential profile = passwordCredential("Tester", "", "");
         profile.signingKey = imported;
+        profile.signingMode = SigningMode.SSH;
         File work = temp.newFolder("signed");
         try (Git git = Git.init().setDirectory(work).call()) {
             Files.write(new File(work, "file").toPath(), new byte[]{1});
@@ -274,6 +483,7 @@ public class LocalCredentialTest {
         String url = bare.toURI().toString();
         LocalCredential profile = passwordCredential("Tester", "", "");
         profile.signingKey = LocalKey.generate("signing", profile.email);
+        profile.signingMode = SigningMode.SSH;
         Project project = new Project(1, "work", url, work.getPath(), Project.STATE_CLONED,
                 Project.DEFAULT, new LocalCredential(), profile);
         try (Git seed = Git.init().setInitialBranch("main").setDirectory(seedDir).call();

@@ -191,15 +191,23 @@
     <string name="use_named_default">跟随默认凭证：%1$s</string>
     <string name="individual_credential">单独设置</string>
     <string name="inherit_default">继承默认凭证</string>
-    <string name="individual_hint">只填写本项目需要覆盖的内容，其余跟随默认凭证。同为密码认证时，用户名和密码分别继承。</string>
+    <string name="individual_hint">作者、邮箱和认证信息留空时继承默认凭证。同为密码认证时，用户名和密码分别继承。签名方式默认为「无」。</string>
     <string name="credential_login_hint">Git 登录用户名，可由仓库地址提供</string>
     <string name="credential_identity_only">只用于提交时，用户名和密码可以留空。</string>
-    <string name="signing_file">签名文件（Git SSH 提交签名）</string>
+    <string name="signing_mode">签名方式</string>
+    <string name="signing_none">无</string>
+    <string name="ssh_commit_signing">SSH 提交签名</string>
+    <string name="gpg_commit_signing">GPG 提交签名</string>
     <string name="key_not_set">未设置</string>
     <string name="import_key">导入</string>
     <string name="generate_key">生成</string>
     <string name="generate_auth_key">生成 SSH 认证私钥</string>
-    <string name="generate_signing_key">生成 Git 提交签名密钥</string>
+    <string name="generate_signing_key">生成 SSH 提交签名密钥</string>
+    <string name="generate_gpg_key">生成 GPG 提交签名密钥</string>
+    <string name="gpg_user_id_format" translatable="false">%1$s &lt;%2$s&gt;</string>
+    <string name="error_email_invalid">请输入有效的电子邮箱地址</string>
+    <string name="ssh_signing_key_required">请先导入或生成 SSH 签名私钥</string>
+    <string name="gpg_key_required">请先导入或生成 GPG 签名私钥</string>
     <string name="generate_and_replace">生成并替换</string>
     <string name="key_algorithm_and_size">算法与密钥规格</string>
     <string name="key_file_name">私钥文件名</string>

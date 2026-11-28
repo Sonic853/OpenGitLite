@@ -2,6 +2,7 @@ package com.Sonic853.OpenGit.data;
 
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.LocalKey;
+import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import java.net.URISyntaxException;
 import org.eclipse.jgit.transport.URIish;
 
@@ -29,6 +30,8 @@ public class Project {
         this.credentialId = credentialId;
         this.overrides = overrides;
         this.base = base == null ? new LocalCredential() : base;
+        // Without a saved credential there is no profile preference to override .git/config.
+        if (base == null) this.base.signingMode = SigningMode.INHERIT;
     }
 
     public Project(int id, String name, String url, String localPath, int authentication, String username,
@@ -87,8 +90,17 @@ public class Project {
 
     public String getPassword() { return CredentialCipher.openPassword(passwordSource().sealedPassword); }
     public LocalKey getPrivateKey() { return authenticationSource().privateKey; }
+    public SigningMode getSigningMode() {
+        if (credentialId == INDIVIDUAL && overrides.signingMode != SigningMode.INHERIT) return overrides.signingMode;
+        return base.signingMode;
+    }
+
     public LocalKey getSigningKey() {
-        return credentialId < 0 && overrides.signingKey != null ? overrides.signingKey : base.signingKey;
+        if (credentialId == INDIVIDUAL) {
+            LocalKey key = overrides.keyFor(overrides.signingMode);
+            if (key != null) return key;
+        }
+        return base.keyFor(getSigningMode());
     }
 
     private String identityField(String override, String inherited, String repoValue) {

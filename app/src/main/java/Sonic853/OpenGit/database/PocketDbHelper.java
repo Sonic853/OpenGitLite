@@ -5,14 +5,18 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.text.TextUtils;
 import java.net.URISyntaxException;
 import org.eclipse.jgit.transport.URIish;
 
 public class PocketDbHelper extends SQLiteOpenHelper {
     public static final String DATABASE_NAME = "PocketGit.db";
-    public static final int DATABASE_VERSION = 3;
+    public static final int DATABASE_VERSION = 6;
+    private static final String PROJECT_SIGNING_COLUMN = "commit_signing_disabled INTEGER NOT NULL DEFAULT 0";
+    private static final String[] GPG_COLUMNS = {"signing_mode TEXT", "gpg_key TEXT", "gpg_key_data TEXT"};
     private static final String FIELDS = "author TEXT, email TEXT, authentication INTEGER NOT NULL DEFAULT -1,"
-            + "username TEXT, password_cipher TEXT, privatekey TEXT, private_key_data TEXT, signing_key TEXT, signing_key_data TEXT";
+            + "username TEXT, password_cipher TEXT, privatekey TEXT, private_key_data TEXT, signing_key TEXT, signing_key_data TEXT,"
+            + TextUtils.join(", ", GPG_COLUMNS);
 
     public PocketDbHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
@@ -21,14 +25,41 @@ public class PocketDbHelper extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT, url TEXT, local_path TEXT, state TEXT,"
-                + "credential_id INTEGER NOT NULL DEFAULT 0, password TEXT, " + FIELDS + ")");
+                + "credential_id INTEGER NOT NULL DEFAULT 0, password TEXT, " + PROJECT_SIGNING_COLUMN + ", " + FIELDS + ")");
         db.execSQL("CREATE TABLE IF NOT EXISTS credentials (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,"
                 + "is_default INTEGER NOT NULL DEFAULT 0, " + FIELDS + ")");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion >= 3) return;
+        if (oldVersion < 3) migrateLegacyProjects(db, oldVersion);
+        else if (oldVersion < 4) addColumn(db, "projects", PROJECT_SIGNING_COLUMN);
+        if (oldVersion < 5) {
+            for (String column : GPG_COLUMNS) {
+                addColumn(db, "projects", column);
+                addColumn(db, "credentials", column);
+            }
+        }
+        // v3/v4 inferred SSH from a key; v5 also had a separate project signing checkbox.
+        // An empty format represents NONE and remains readable by v5. Leave all key data in place.
+        db.execSQL("UPDATE projects SET signing_mode = CASE"
+                + " WHEN credential_id != -1 OR commit_signing_disabled != 0 THEN ''"
+                + " WHEN signing_mode IS NOT NULL THEN signing_mode"
+                + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE 'INHERIT' END");
+        db.execSQL("UPDATE credentials SET signing_mode = CASE"
+                + " WHEN signing_mode IN ('GPG','') THEN signing_mode"
+                + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE '' END");
+    }
+
+    private static void addColumn(SQLiteDatabase db, String table, String definition) {
+        // A downgrade leaves newer columns in place. Preserve them when upgrading again.
+        try (Cursor columns = db.rawQuery("SELECT * FROM " + table + " LIMIT 0", null)) {
+            if (columns.getColumnIndex(definition.substring(0, definition.indexOf(' '))) >= 0) return;
+        }
+        db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + definition);
+    }
+
+    private void migrateLegacyProjects(SQLiteDatabase db, int oldVersion) {
         // Preserve project identity and checkout state only. Every old project starts on the default.
         db.execSQL("ALTER TABLE projects RENAME TO old_projects");
         onCreate(db);

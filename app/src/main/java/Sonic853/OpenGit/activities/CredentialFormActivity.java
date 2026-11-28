@@ -22,10 +22,12 @@ import android.widget.Toast;
 import androidx.appcompat.widget.Toolbar;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.LocalCredential;
+import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.dialogs.AppDialog;
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.CredentialStorage;
+import com.Sonic853.OpenGit.utils.GpgKey;
 import com.Sonic853.OpenGit.utils.KeyShareProvider;
 import com.Sonic853.OpenGit.utils.LocalKey;
 import com.afollestad.materialdialogs.MaterialDialog;
@@ -41,11 +43,14 @@ import static com.afollestad.materialdialogs.actions.DialogActionExtKt.getAction
 
 /** The same author, authentication and signing fields edit a profile or a project's overrides. */
 abstract class CredentialFormActivity extends UpdatableActivity {
-    private static final int IMPORT = 10, EXPORT_PUBLIC = 12, EXPORT_PRIVATE = 14;
-    private final LocalKey[] keys = new LocalKey[2]; // authentication, signing
+    private static final int AUTH_KEY = 0, SSH_SIGNING = 1, GPG_SIGNING = 2;
+    private static final int IMPORT = 0, EXPORT_PUBLIC = 1, EXPORT_PRIVATE = 2;
+    private static final int SSH_DOCUMENT = 10, GPG_DOCUMENT = 16;
+    private final LocalKey[] keys = new LocalKey[3];
     private boolean individual;
     private boolean working;
     private Spinner auth;
+    private Spinner signingMode;
     private String originalCipher, originalPassword;
 
     protected final void bindForm(LocalCredential c, boolean individual, Bundle state) {
@@ -69,12 +74,21 @@ abstract class CredentialFormActivity extends UpdatableActivity {
             originalPassword = "";
             ((EditText) findViewById(R.id.edit_password)).setError(e.getMessage());
         }
-        keys[0] = c.privateKey;
-        keys[1] = c.signingKey;
+        keys[AUTH_KEY] = c.privateKey;
+        keys[SSH_SIGNING] = c.signingKey;
+        keys[GPG_SIGNING] = c.gpgSigningKey;
+        signingMode = findViewById(R.id.signing_mode);
+        int modes = individual ? R.array.project_signing_modes : R.array.credential_signing_modes;
+        signingMode.setAdapter(ArrayAdapter.createFromResource(this, modes, android.R.layout.simple_spinner_dropdown_item));
+        signingMode.setSelection(c.signingMode.ordinal() - firstSigningMode());
+        onSelection(signingMode, this::showSigningKey);
+        showSigningKey();
         for (int slot = 0; slot < keys.length; slot++) {
             if (state != null) {
                 String name = state.getString("key_name" + slot);
-                keys[slot] = name == null ? null : new LocalKey(name, state.getString("key_data" + slot));
+                String data = state.getString("key_data" + slot);
+                if (name == null) keys[slot] = null;
+                else keys[slot] = slot == GPG_SIGNING ? new GpgKey(name, data) : new LocalKey(name, data);
             }
             bindKeyRow(slot);
         }
@@ -98,7 +112,16 @@ abstract class CredentialFormActivity extends UpdatableActivity {
 
     private void showAuth() {
         findViewById(R.id.password_fields).setVisibility(authentication() == Project.PASSWORD ? View.VISIBLE : View.GONE);
-        keyRow(0).setVisibility(authentication() == Project.PRIVATE_KEY ? View.VISIBLE : View.GONE);
+        keyRow(AUTH_KEY).setVisibility(authentication() == Project.PRIVATE_KEY ? View.VISIBLE : View.GONE);
+    }
+
+    private int firstSigningMode() { return individual ? SigningMode.INHERIT.ordinal() : SigningMode.NONE.ordinal(); }
+    private SigningMode selectedMode() { return SigningMode.values()[firstSigningMode() + signingMode.getSelectedItemPosition()]; }
+
+    private void showSigningKey() {
+        SigningMode mode = selectedMode();
+        keyRow(SSH_SIGNING).setVisibility(mode == SigningMode.SSH ? View.VISIBLE : View.GONE);
+        keyRow(GPG_SIGNING).setVisibility(mode == SigningMode.GPG ? View.VISIBLE : View.GONE);
     }
 
     protected final String text(int id) { return ((EditText) findViewById(id)).getText().toString(); }
@@ -118,35 +141,54 @@ abstract class CredentialFormActivity extends UpdatableActivity {
             c.username = text(R.id.edit_username).trim();
             c.sealedPassword = passwordCipher();
         } else if (c.authentication == Project.PRIVATE_KEY) {
-            c.privateKey = keys[0];
+            c.privateKey = keys[AUTH_KEY];
         }
-        c.signingKey = keys[1];
+        c.signingMode = selectedMode();
+        c.signingKey = keys[SSH_SIGNING];
+        c.gpgSigningKey = (GpgKey) keys[GPG_SIGNING];
         return c;
     }
 
     protected final boolean validateForm() {
         if (!individual && !required(R.id.edit_author, R.string.error_author_required)) return false;
         if (!individual && !required(R.id.edit_email, R.string.error_email_required)) return false;
-        if (!individual && authentication() == Project.PRIVATE_KEY && keys[0] == null) {
+        if (!individual && authentication() == Project.PRIVATE_KEY && keys[AUTH_KEY] == null) {
             toast(R.string.error_key_required);
+            return false;
+        }
+        if (!individual && selectedMode() == SigningMode.SSH && keys[SSH_SIGNING] == null) {
+            toast(R.string.ssh_signing_key_required);
+            return false;
+        }
+        if (!individual && selectedMode() == SigningMode.GPG && keys[GPG_SIGNING] == null) {
+            toast(R.string.gpg_key_required);
             return false;
         }
         return true;
     }
 
     protected final boolean required(int field, int message) {
-        if (!text(field).trim().isEmpty()) return true;
-        EditText edit = findViewById(field);
+        return required((EditText) findViewById(field), message);
+    }
+
+    private boolean required(EditText edit, int message) {
+        if (!edit.getText().toString().trim().isEmpty()) return true;
         edit.setError(getString(message));
         edit.requestFocus();
         return false;
     }
 
-    private View keyRow(int slot) { return findViewById(slot == 0 ? R.id.auth_key : R.id.signing_key); }
+    private View keyRow(int slot) {
+        return findViewById(switch (slot) {
+            case AUTH_KEY -> R.id.auth_key;
+            case SSH_SIGNING -> R.id.signing_key;
+            case GPG_SIGNING -> R.id.gpg_signing_key;
+            default -> throw new IllegalArgumentException("Unknown key field");
+        });
+    }
 
     private void bindKeyRow(int slot) {
         View row = keyRow(slot);
-        ((TextView) row.findViewById(R.id.key_label)).setText(slot == 0 ? R.string.label_private_key : R.string.signing_file);
         row.findViewById(R.id.key_import).setOnClickListener(v -> pickDocument(IMPORT, slot));
         row.findViewById(R.id.key_generate).setOnClickListener(v -> showKeyGeneration(slot));
         row.findViewById(R.id.key_export).setOnClickListener(v -> new AppDialog(this).title(R.string.export_key)
@@ -157,29 +199,52 @@ abstract class CredentialFormActivity extends UpdatableActivity {
     }
 
     private void showKeyGeneration(int slot) {
-        boolean signing = slot == 1;
+        boolean signing = slot == SSH_SIGNING;
+        boolean gpg = slot == GPG_SIGNING;
         boolean replacing = keys[slot] != null;
         View form = getLayoutInflater().inflate(R.layout.dialog_generate_key, findViewById(android.R.id.content), false);
         Spinner algorithm = form.findViewById(R.id.key_algorithm);
         EditText filename = form.findViewById(R.id.key_filename);
         EditText comment = form.findViewById(R.id.key_comment);
+        EditText gpgName = form.findViewById(R.id.gpg_user_name);
+        EditText gpgEmail = form.findViewById(R.id.gpg_user_email);
         EditText passphrase = form.findViewById(R.id.key_passphrase);
         EditText confirmation = form.findViewById(R.id.key_passphrase_confirm);
-        algorithm.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LocalKey.Algorithm.values()));
-        filename.setHint(LocalKey.Algorithm.ECDSA_P256.suggestedName(signing));
-        onSelection(algorithm, () -> filename.setHint(((LocalKey.Algorithm) algorithm.getSelectedItem()).suggestedName(signing)));
-        comment.setText(text(R.id.edit_email).trim());
+        String email = text(R.id.edit_email).trim();
+        int title = signing ? R.string.generate_signing_key : R.string.generate_auth_key;
+        if (gpg) {
+            title = R.string.generate_gpg_key;
+            algorithm.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, GpgKey.Algorithm.values()));
+            filename.setHint("git_signing.asc");
+            form.findViewById(R.id.key_comment_label).setVisibility(View.GONE);
+            comment.setVisibility(View.GONE);
+            form.findViewById(R.id.gpg_identity_fields).setVisibility(View.VISIBLE);
+            gpgName.setText(text(R.id.edit_author).trim());
+            gpgEmail.setText(email);
+        } else {
+            algorithm.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, LocalKey.Algorithm.values()));
+            filename.setHint(LocalKey.Algorithm.ECDSA_P256.suggestedName(signing));
+            onSelection(algorithm, () -> filename.setHint(((LocalKey.Algorithm) algorithm.getSelectedItem()).suggestedName(signing)));
+            comment.setText(email);
+        }
         form.findViewById(R.id.key_replace_notice).setVisibility(replacing ? View.VISIBLE : View.GONE);
 
-        MaterialDialog dialog = new AppDialog(this).title(signing ? R.string.generate_signing_key : R.string.generate_auth_key)
+        MaterialDialog dialog = new AppDialog(this).title(title)
                 .customView(form, true).negativeButton(R.string.button_cancel)
                 .positiveButton(replacing ? R.string.generate_and_replace : R.string.generate_key).show();
         getActionButton(dialog, WhichButton.POSITIVE).setOnClickListener(v -> {
-            LocalKey.Algorithm selected = (LocalKey.Algorithm) algorithm.getSelectedItem();
+            Object selected = algorithm.getSelectedItem();
             String input = filename.getText().toString().trim();
             if (input.equals(".") || input.equals("..") || !input.matches("[^/\\\\\\p{Cntrl}]*")) {
                 filename.setError(getString(R.string.invalid_key_filename));
                 filename.requestFocus();
+                return;
+            }
+            if (gpg && (!required(gpgName, R.string.error_author_required) || !required(gpgEmail, R.string.error_email_required))) return;
+            String address = gpgEmail.getText().toString().trim();
+            if (gpg && !address.matches("[^\\s\\p{Cntrl}<>@]+@[^\\s\\p{Cntrl}<>@]+")) {
+                gpgEmail.setError(getString(R.string.error_email_invalid));
+                gpgEmail.requestFocus();
                 return;
             }
             if (!TextUtils.equals(passphrase.getText(), confirmation.getText())) {
@@ -187,13 +252,15 @@ abstract class CredentialFormActivity extends UpdatableActivity {
                 confirmation.requestFocus();
                 return;
             }
-            String name = input.isEmpty() ? selected.suggestedName(signing) : input;
-            String label = comment.getText().toString().trim();
+            String name = input.isEmpty() ? filename.getHint().toString() : input;
+            String label = gpg ? getString(R.string.gpg_user_id_format, gpgName.getText().toString().trim(), address)
+                    : comment.getText().toString().trim();
             String secret = passphrase.getText().toString();
             passphrase.getText().clear();
             confirmation.getText().clear();
             dialog.dismiss();
-            keyWork(() -> LocalKey.generate(selected, name, label, secret), key -> setKey(slot, key));
+            keyWork(() -> gpg ? GpgKey.generate((GpgKey.Algorithm) selected, name, label, secret)
+                    : LocalKey.generate((LocalKey.Algorithm) selected, name, label, secret), key -> setKey(slot, key));
         });
     }
 
@@ -263,31 +330,34 @@ abstract class CredentialFormActivity extends UpdatableActivity {
             picker.putExtra(Intent.EXTRA_TITLE, keys[slot].exportName(operation == EXPORT_PUBLIC));
         }
         try {
-            startActivityForResult(picker, operation + slot);
+            // Preserve the existing SSH picker request codes (10..15).
+            startActivityForResult(picker, slot == GPG_SIGNING ? GPG_DOCUMENT + operation : SSH_DOCUMENT + 2 * operation + slot);
         } catch (ActivityNotFoundException e) {
             toast(R.string.error_open_file);
         }
     }
 
-    private String documentName(Uri uri) {
+    private String documentName(Uri uri, boolean gpg) {
         try (Cursor row = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (row != null && row.moveToFirst() && !row.isNull(0)) return row.getString(0);
         }
-        return "ssh_key";
+        return gpg ? "gpg_key.asc" : "ssh_key";
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || request < IMPORT || request > EXPORT_PRIVATE + 1 || data == null) return;
+        if (result != RESULT_OK || request < SSH_DOCUMENT || request > GPG_DOCUMENT + EXPORT_PRIVATE || data == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
-        int slot = request % 2;
-        int operation = request - slot;
+        boolean gpg = request >= GPG_DOCUMENT;
+        int slot = gpg ? GPG_SIGNING : (request - SSH_DOCUMENT) % 2;
+        int operation = gpg ? request - GPG_DOCUMENT : (request - SSH_DOCUMENT) / 2;
         if (operation == IMPORT) {
             keyWork(() -> {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    return LocalKey.read(documentName(uri), in, slot == 1);
+                    String name = documentName(uri, gpg);
+                    return gpg ? GpgKey.read(name, in) : LocalKey.read(name, in, slot == SSH_SIGNING);
                 }
             }, key -> setKey(slot, key));
             return;
@@ -351,6 +421,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
 
     private void setWorking(boolean busy) {
         working = busy;
+        signingMode.setEnabled(!busy);
         findViewById(R.id.key_progress).setVisibility(busy ? View.VISIBLE : View.GONE);
         for (int i = 0; i < keys.length; i++) setKey(i, keys[i]);
         invalidateOptionsMenu();

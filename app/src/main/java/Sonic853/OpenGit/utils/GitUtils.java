@@ -2,6 +2,7 @@ package com.Sonic853.OpenGit.utils;
 
 import com.Sonic853.OpenGit.data.GitFile;
 import com.Sonic853.OpenGit.data.Project;
+import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -85,10 +86,18 @@ public class GitUtils {
         }
     }
 
-    public static void applyCommitIdentity(Project project, Repository repo) {
+    public static void applyCommitIdentity(Project project, Repository repo) throws IOException {
         applyAuthor(project, repo);
+        SigningMode mode = project.getSigningMode();
+        if (mode == SigningMode.INHERIT) return;
+        if (mode == SigningMode.NONE) {
+            // Override commit.gpgSign for this operation, including commits created by merge or pull.
+            repo.getConfig().setBoolean("commit", null, "gpgSign", false);
+            return;
+        }
         LocalKey key = project.getSigningKey();
-        if (key != null) GitSshSigner.configure(repo, key);
+        if (key == null) throw new IOException("请在项目或凭证中设置 " + mode + " 签名私钥");
+        GitCommitSigner.configure(repo, key);
     }
 
     public static void cloneRepository(Project project, ProgressMonitor progress, boolean trustCertificateOnce)

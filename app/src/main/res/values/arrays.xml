@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string-array name="project_signing_modes">
+        <item>@string/inherit_default</item>
+        <item>@string/signing_none</item>
+        <item>@string/ssh_commit_signing</item>
+        <item>@string/gpg_commit_signing</item>
+    </string-array>
+    <string-array name="credential_signing_modes">
+        <item>@string/signing_none</item>
+        <item>@string/ssh_commit_signing</item>
+        <item>@string/gpg_commit_signing</item>
+    </string-array>
     <string-array name="project_authentication">
         <item>@string/inherit_default</item>
         <item>无</item>
