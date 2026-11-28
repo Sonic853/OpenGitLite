@@ -29,6 +29,8 @@
         <activity android:label="@string/title_activity_remotes" android:name=".activities.RemotesActivity"/>
         <activity android:label="@string/title_activity_remote" android:name=".activities.RemoteActivity"/>
         <activity android:label="@string/title_activity_help" android:name=".activities.HelpActivity"/>
+        <provider android:name=".utils.KeyShareProvider" android:authorities="${applicationId}.keyshare"
+            android:exported="false" android:grantUriPermissions="true"/>
         <service android:name=".services.GitClone"/>
         <service android:name=".services.GitPull"/>
         <service android:name=".services.GitPush"/>

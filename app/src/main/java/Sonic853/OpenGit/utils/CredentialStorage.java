@@ -18,6 +18,7 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.transport.RemoteConfig;
 import org.eclipse.jgit.transport.URIish;
@@ -122,16 +123,28 @@ public class CredentialStorage {
             invalid.run();
             return;
         }
-        tryUnlock(activity, key, getPassphrase(key), ready, invalid);
+        tryUnlock(activity, key, getPassphrase(key), pair -> null, ignored -> ready.run(), invalid, null);
     }
 
-    private static void tryUnlock(Activity activity, LocalKey key, String passphrase, Runnable ready, Runnable invalid) {
+    public static void readPublicKey(Activity activity, LocalKey key, Consumer<byte[]> ready,
+            Runnable invalid, Runnable cancelled) {
+        tryUnlock(activity, key, getPassphrase(key), pair -> encodePublicKey(pair, null), ready, invalid, cancelled);
+    }
+
+    private interface KeyReader<T> {
+        T read(KeyPair pair) throws IOException;
+    }
+
+    private static <T> void tryUnlock(Activity activity, LocalKey key, String passphrase,
+            KeyReader<T> reader, Consumer<T> ready, Runnable invalid, Runnable cancelled) {
         new Thread(() -> {
             try {
                 KeyPair pair = key.load();
                 boolean unlocked;
+                T result;
                 try {
                     unlocked = !pair.isEncrypted() || (passphrase != null && pair.decrypt(passphrase));
+                    result = unlocked ? reader.read(pair) : null;
                 } finally {
                     pair.dispose();
                 }
@@ -139,7 +152,7 @@ public class CredentialStorage {
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     if (unlocked) {
-                        ready.run();
+                        ready.accept(result);
                         return;
                     }
                     passphrases.remove(key.cacheKey());
@@ -147,9 +160,10 @@ public class CredentialStorage {
                     EditText input = form.findViewById(R.id.text_passphrase);
                     if (passphrase != null) input.setError(activity.getString(R.string.incorrect_passphrase));
                     new AppDialog(activity).title(R.string.title_enter_passphrase).message(key.name)
-                            .customView(form, false).negativeButton(R.string.button_cancel)
+                            .customView(form, false).negativeButton(R.string.button_cancel, cancelled)
                             .positiveButton(R.string.button_unlock,
-                                    () -> tryUnlock(activity, key, input.getText().toString(), ready, invalid)).show();
+                                    () -> tryUnlock(activity, key, input.getText().toString(), reader, ready, invalid, cancelled))
+                            .show().setOnCancelListener(dialog -> { if (cancelled != null) cancelled.run(); });
                 });
             } catch (Exception e) {
                 activity.runOnUiThread(() -> {
@@ -160,17 +174,27 @@ public class CredentialStorage {
     }
 
     static String getPassphrase(LocalKey key) { return passphrases.get(key.cacheKey()); }
+
+    public static byte[] publicKey(LocalKey key) throws IOException, JSchException {
+        return publicKey(key, null);
+    }
+
     public static byte[] publicKey(LocalKey key, String comment) throws IOException, JSchException {
         KeyPair pair = key.load();
         try {
             if (pair.isEncrypted() && !pair.decrypt(getPassphrase(key))) throw new IOException("请先解锁私钥");
-            if (pair.getPublicKeyBlob() == null) throw new IOException("无法读取公钥");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            pair.writePublicKey(out, comment);
-            return out.toByteArray();
+            return encodePublicKey(pair, comment);
         } finally {
             pair.dispose();
         }
+    }
+
+    private static byte[] encodePublicKey(KeyPair pair, String comment) throws IOException {
+        if (pair.getPublicKeyBlob() == null) throw new IOException("无法读取公钥");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        String label = comment == null ? pair.getPublicKeyComment() : comment;
+        pair.writePublicKey(out, label == null ? "" : label.replace('\r', ' ').replace('\n', ' '));
+        return out.toByteArray();
     }
     public static void removePassword(Project project) {
         passwords.remove(passwordKey(project));

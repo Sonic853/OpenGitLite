@@ -2,8 +2,12 @@ package com.Sonic853.OpenGit;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.database.Cursor;
 import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.Sonic853.OpenGit.data.LocalCredential;
@@ -13,12 +17,15 @@ import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.CredentialStorage;
 import com.Sonic853.OpenGit.utils.GitUtils;
+import com.Sonic853.OpenGit.utils.KeyShareProvider;
 import com.Sonic853.OpenGit.utils.LocalKey;
 import com.jcraft.jsch.Buffer;
 import com.jcraft.jsch.KeyPair;
 import com.jcraft.jsch.Signature;
 import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
@@ -139,6 +146,73 @@ public class LocalCredentialTest {
         c.sealedPassword = CredentialCipher.sealPassword(password);
         assertNotEquals(password, c.sealedPassword);
         return c;
+    }
+
+    @Test
+    public void configuredKeysPreserveAlgorithmCommentAndPassphrase() throws Exception {
+        String phrase = " 口令 with spaces ";
+        String comment = "手机 work key";
+        LocalKey rsa = LocalKey.generate(LocalKey.Algorithm.RSA_2048, "work_rsa", comment, phrase);
+        assertEquals("work_rsa", rsa.name);
+        LocalKey restored = LocalKey.read("restored", new ByteArrayInputStream(rsa.privateBytes()), true);
+        KeyPair pair = restored.load();
+        try {
+            assertTrue(pair.isEncrypted());
+            assertFalse(pair.decrypt(phrase.trim()));
+            assertTrue(pair.decrypt(phrase));
+            assertEquals(KeyPair.RSA, pair.getKeyType());
+            assertEquals(2048, pair.getKeySize());
+            assertEquals(comment, pair.getPublicKeyComment());
+        } finally {
+            pair.dispose();
+        }
+        for (String label : new String[]{comment, ""}) {
+            LocalKey ec = LocalKey.generate(LocalKey.Algorithm.ECDSA_P384, "phone", label, "");
+            String line = new String(CredentialStorage.publicKey(ec), StandardCharsets.UTF_8).trim();
+            String[] fields = line.split(" ", 3);
+            assertEquals("ecdsa-sha2-nistp384", fields[0]);
+            assertEquals(label, fields.length == 3 ? fields[2] : "");
+        }
+    }
+
+    @Test
+    public void sharedKeysAreIndependentReadOnlyAttachmentsAndOnlyPublicKeysIncludeText() throws Exception {
+        LocalKey key = LocalKey.generate("folder/phone", "手机 work");
+        Uri previous = null;
+        for (boolean publicKey : new boolean[]{true, false}) {
+            byte[] expected = publicKey ? CredentialStorage.publicKey(key) : key.privateBytes();
+            String name = key.exportName(publicKey);
+            Intent send = KeyShareProvider.prepare(app, name, expected, publicKey);
+            Uri uri = send.getParcelableExtra(Intent.EXTRA_STREAM);
+            assertNotNull(uri);
+            assertNotEquals(previous, uri);
+            previous = uri;
+            assertEquals("content", uri.getScheme());
+            assertEquals(app.getPackageName() + ".keyshare", uri.getAuthority());
+            assertEquals(Intent.ACTION_SEND, send.getAction());
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.getFlags());
+            assertEquals(uri, send.getClipData().getItemAt(0).getUri());
+            assertEquals(publicKey ? "text/plain" : "application/octet-stream", send.getType());
+            assertEquals(send.getType(), app.getContentResolver().getType(uri));
+            assertEquals(publicKey ? KeyShareProvider.publicText(expected) : null, send.getStringExtra(Intent.EXTRA_TEXT));
+            try (Cursor row = app.getContentResolver().query(uri, null, null, null, null)) {
+                assertTrue(row.moveToFirst());
+                assertEquals(publicKey ? "phone.pub" : "phone", row.getString(row.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)));
+                assertEquals(expected.length, row.getInt(row.getColumnIndexOrThrow(OpenableColumns.SIZE)));
+            }
+            try (DataInputStream in = new DataInputStream(app.getContentResolver().openInputStream(uri))) {
+                byte[] received = new byte[expected.length];
+                in.readFully(received);
+                assertEquals(-1, in.read());
+                assertArrayEquals(expected, received);
+            }
+            try {
+                app.getContentResolver().openFileDescriptor(uri, "rw").close();
+                fail("Shared attachments must be read-only");
+            } catch (FileNotFoundException readOnly) {
+                // Even the sender cannot use this provider to change a shared snapshot.
+            }
+        }
     }
 
     @Test

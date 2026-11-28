@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools" tools:targetApi="o"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="16dp">
+    <TextView android:id="@+id/key_replace_notice" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:text="@string/confirm_replace_key" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:labelFor="@+id/key_algorithm" android:text="@string/key_algorithm_and_size" />
+    <Spinner android:id="@id/key_algorithm" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:labelFor="@+id/key_filename" android:text="@string/key_file_name" />
+    <EditText android:id="@id/key_filename" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:inputType="textNoSuggestions" android:importantForAutofill="no" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:labelFor="@+id/key_comment" android:text="@string/public_key_comment" />
+    <EditText android:id="@id/key_comment" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:inputType="text" android:importantForAutofill="no" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:labelFor="@+id/key_passphrase" android:text="@string/optional_key_passphrase" />
+    <EditText android:id="@id/key_passphrase" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:inputType="textPassword" android:saveEnabled="false" android:autofillHints="newPassword" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:labelFor="@+id/key_passphrase_confirm" android:text="@string/confirm_key_passphrase" />
+    <EditText android:id="@id/key_passphrase_confirm" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:inputType="textPassword" android:saveEnabled="false" android:autofillHints="newPassword" />
+</LinearLayout>

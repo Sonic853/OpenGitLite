@@ -44,6 +44,8 @@
         <li><strong>私钥文件</strong>：导入或生成 SSH 私钥，导出公钥后可在 Git 服务器登记。使用加密私钥时，应用会询问口令。</li>
     </ul>
     <p><strong>签名文件</strong>独立于登录私钥，用于 Git 的 SSH 提交签名。可导入或生成签名密钥，也可导出用于验签的公钥或私钥备份。</p>
+    <p>两处的<strong>生成</strong>均可选择 ECDSA（P-256、P-384、P-521）或 RSA（2048、3072、4096 位），并设置私钥文件名、公钥注释及可选口令。留空文件名会使用建议名称。设置口令后，导出的 OpenSSH 私钥备份也需要该口令才能使用。</p>
+    <p>点按<strong>导出 → 导出公钥</strong>，可以保存 <span class="git">.pub</span> 文件、通过安卓系统分享，或将完整的 OpenSSH 公钥行复制到剪贴板。选择<strong>导出私钥备份</strong>时，可以保存或分享原始私钥文件，需再次确认。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
 
