@@ -47,7 +47,10 @@
         项目的「单独设置」也默认为「无」。选「继承默认凭证」可跟随默认凭证的签名方式和密钥；指定 SSH 或 GPG 时优先使用项目密钥，未选项目密钥时只继承同一类型的密钥。</p>
     <p>SSH 密钥可生成 ECDSA（P-256、P-384、P-521）或 RSA（2048、3072、4096 位）。GPG 可生成有效期为五年的 Ed25519 或 RSA（3072、4096 位）密钥，也可导入 GnuPG 导出的单个 OpenPGP 私钥（含签名子密钥）。
         生成 GPG 密钥时分别填写姓名和电子邮箱。应用会预填表单中的作者姓名和邮箱，两项都可修改。用于 GitHub 验签时，使用账户已验证的提交邮箱。生成时可设置文件名和口令，私钥备份保留口令保护。</p>
-    <p><strong>导出 → 导出公钥</strong>可保存文件、分享或复制完整公钥。在 GitHub 上，SSH 签名公钥添加到「New SSH key → Signing Key」；GPG 公钥从 <span class="git">BEGIN PGP PUBLIC KEY BLOCK</span> 到结尾整段粘贴到「New GPG key」。<strong>导出私钥备份</strong>需再次确认。</p>
+    <p><strong>导出 → 导出公钥</strong>可保存文件、分享或复制完整公钥。在 GitHub 上，SSH 签名公钥添加到「New SSH key → Signing Key」；GPG 公钥从 <span class="git">BEGIN PGP PUBLIC KEY BLOCK</span> 到结尾整段粘贴到「New GPG key」。<strong>导出私钥备份</strong>需再次确认。点按<strong>移除</strong>时请核对私钥名称，确认后保存表单才会生效。</p>
+    <p>添加 GPG 公钥后，打开该公钥的<strong>密钥验证页</strong>，复制验证令牌。如果添加公钥时已显示令牌，可直接复制。
+        在应用中打开保存对应 GPG 私钥的凭证或项目，点按<strong>验证</strong>，粘贴令牌并点<strong>生成签名</strong>。有口令的私钥需先解锁。
+        点<strong>复制签名</strong>，将完整签名粘贴回<strong>密钥验证页</strong>的「签名」栏并提交。如果令牌已过期，请从该页复制新令牌后重新签名。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
 

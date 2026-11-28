@@ -55,6 +55,26 @@ public class GpgSigningTest {
     }
 
     @Test
+    public void verificationProofSignsOnlyTheLiteralToken() throws Exception {
+        String token = "3141592653589793238462643383279502884197169399375105820974944592";
+        GpgKey key = GpgKey.generate(GpgKey.Algorithm.ED25519, "verification.asc", UID, "test passphrase");
+        assertNull(key.signVerificationToken(token, null));
+        assertNull(key.signVerificationToken(token, "wrong"));
+        byte[] proof = key.signVerificationToken(token, "test passphrase");
+        String armor = new String(proof, StandardCharsets.US_ASCII).trim();
+        assertTrue(armor.startsWith("-----BEGIN PGP SIGNATURE-----"));
+        assertTrue(armor.endsWith("-----END PGP SIGNATURE-----"));
+        PGPSignature signature = ((PGPSignatureList) packet(proof)).get(0);
+        assertEquals(PGPSignature.BINARY_DOCUMENT, signature.getSignatureType());
+        PGPPublicKeyRing certificate = (PGPPublicKeyRing) packet(key.publicBytes());
+        for (String message : new String[]{token, token + "\n", token.substring(1)}) {
+            signature.init(new BcPGPContentVerifierBuilderProvider(), certificate.getPublicKey(signature.getKeyID()));
+            signature.update(message.getBytes(StandardCharsets.UTF_8));
+            assertEquals(token.equals(message), signature.verify());
+        }
+    }
+
+    @Test
     public void actualCommitHasVerifiableDetachedOpenPgpSignature() throws Exception {
         LocalCredential profile = new LocalCredential();
         profile.author = "手机";

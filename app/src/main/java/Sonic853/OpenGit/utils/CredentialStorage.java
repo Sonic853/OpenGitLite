@@ -27,6 +27,7 @@ public class CredentialStorage {
     private static final Map<String, String> passwords = new ConcurrentHashMap<>();
     private static final Map<String, String> usernames = new ConcurrentHashMap<>();
     private static final Map<String, String> passphrases = new ConcurrentHashMap<>();
+    private static final byte[] UNLOCKED = new byte[0];
 
     public interface CredentialListener {
         void credentialsSet();
@@ -123,36 +124,47 @@ public class CredentialStorage {
             invalid.run();
             return;
         }
-        tryUnlock(activity, key, getPassphrase(key), false, ignored -> ready.run(), invalid, null);
+        tryKey(activity, key, getPassphrase(key), phrase -> readKey(key, phrase, false), ignored -> ready.run(), invalid, null);
     }
 
     public static void readPublicKey(Activity activity, LocalKey key, Consumer<byte[]> ready,
             Runnable invalid, Runnable cancelled) {
-        tryUnlock(activity, key, getPassphrase(key), true, ready, invalid, cancelled);
+        tryKey(activity, key, getPassphrase(key), phrase -> readKey(key, phrase, true), ready, invalid, cancelled);
     }
 
-    private static void tryUnlock(Activity activity, LocalKey key, String passphrase, boolean readPublic,
+    public static void signVerificationToken(Activity activity, GpgKey key, String token,
+            Consumer<byte[]> ready, Runnable invalid, Runnable cancelled) {
+        tryKey(activity, key, getPassphrase(key), phrase -> key.signVerificationToken(token, phrase), ready, invalid, cancelled);
+    }
+
+    private static byte[] readKey(LocalKey key, String passphrase, boolean readPublic) throws IOException, JSchException {
+        if (key instanceof GpgKey gpg) {
+            if (readPublic) return gpg.publicBytes();
+            return gpg.canUnlock(passphrase) ? UNLOCKED : null;
+        }
+        KeyPair pair = key.load();
+        try {
+            if (pair.isEncrypted() && (passphrase == null || !pair.decrypt(passphrase))) return null;
+            return readPublic ? encodePublicKey(pair, null) : UNLOCKED;
+        } finally {
+            pair.dispose();
+        }
+    }
+
+    private interface KeyOperation {
+        /** A null result requests another passphrase; an operation failure is reported separately. */
+        byte[] run(String passphrase) throws IOException, JSchException;
+    }
+
+    private static void tryKey(Activity activity, LocalKey key, String passphrase, KeyOperation operation,
             Consumer<byte[]> ready, Runnable invalid, Runnable cancelled) {
         new Thread(() -> {
             try {
-                boolean unlocked;
-                byte[] result;
-                if (key instanceof GpgKey gpg) {
-                    unlocked = readPublic || gpg.canUnlock(passphrase);
-                    result = readPublic ? gpg.publicBytes() : null;
-                } else {
-                    KeyPair pair = key.load();
-                    try {
-                        unlocked = !pair.isEncrypted() || (passphrase != null && pair.decrypt(passphrase));
-                        result = unlocked && readPublic ? encodePublicKey(pair, null) : null;
-                    } finally {
-                        pair.dispose();
-                    }
-                }
-                if (unlocked && passphrase != null) passphrases.put(key.cacheKey(), passphrase);
+                byte[] result = operation.run(passphrase);
+                if (result != null && passphrase != null) passphrases.put(key.cacheKey(), passphrase);
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
-                    if (unlocked) {
+                    if (result != null) {
                         ready.accept(result);
                         return;
                     }
@@ -161,9 +173,9 @@ public class CredentialStorage {
                     EditText input = form.findViewById(R.id.text_passphrase);
                     if (passphrase != null) input.setError(activity.getString(R.string.incorrect_passphrase));
                     new AppDialog(activity).title(R.string.title_enter_passphrase).message(key.name)
-                            .customView(form, false).negativeButton(R.string.button_cancel, cancelled)
-                            .positiveButton(R.string.button_unlock,
-                                    () -> tryUnlock(activity, key, input.getText().toString(), readPublic, ready, invalid, cancelled))
+                             .customView(form, false).negativeButton(R.string.button_cancel, cancelled)
+                             .positiveButton(R.string.button_unlock,
+                                     () -> tryKey(activity, key, input.getText().toString(), operation, ready, invalid, cancelled))
                             .show().setOnCancelListener(dialog -> { if (cancelled != null) cancelled.run(); });
                 });
             } catch (Exception e) {

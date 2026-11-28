@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -130,6 +131,12 @@ public final class GpgKey extends LocalKey {
         return armor(ring().toCertificate().getPGPPublicKeyRing()::encode);
     }
 
+    /** Signs the literal verification token without a trailing newline and returns an ASCII-armored detached signature. */
+    byte[] signVerificationToken(String token, String passphrase) throws IOException {
+        if (!canUnlock(passphrase)) return null;
+        return sign(token.getBytes(StandardCharsets.UTF_8), passphrase);
+    }
+
     byte[] sign(byte[] data, String passphrase) throws IOException {
         OpenPGPSecretKey key = signingKey(ring());
         if (key.isLocked() && passphrase == null) throw new IOException("请先解锁 GPG 签名私钥");
@@ -141,7 +148,7 @@ public final class GpgKey extends LocalKey {
                     .sign(new ByteArrayInputStream(data)).get(0).getSignature();
             return armor(signature::encode);
         } catch (PGPException e) {
-            throw new IOException("无法完成 GPG 提交签名", e);
+            throw new IOException("无法完成 GPG 签名", e);
         } finally {
             if (secret != null) Arrays.fill(secret, '\0');
         }

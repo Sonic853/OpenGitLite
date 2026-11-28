@@ -35,6 +35,7 @@ import com.afollestad.materialdialogs.WhichButton;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -194,7 +195,13 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         row.findViewById(R.id.key_export).setOnClickListener(v -> new AppDialog(this).title(R.string.export_key)
                 .showItems(Arrays.asList(getText(R.string.export_public_key), getText(R.string.export_private_key)),
                         choice -> chooseExportDestination(slot, choice == 0)));
-        row.findViewById(R.id.key_remove).setOnClickListener(v -> setKey(slot, null));
+        row.findViewById(R.id.key_remove).setOnClickListener(v -> new AppDialog(this)
+                .message(getString(R.string.confirm_remove_key, keys[slot].name))
+                .negativeButton(R.string.button_cancel)
+                .positiveButton(R.string.remove_key, () -> setKey(slot, null)).show());
+        if (slot == GPG_SIGNING) {
+            row.findViewById(R.id.key_verify).setOnClickListener(v -> showVerification((GpgKey) keys[slot]));
+        }
         setKey(slot, keys[slot]);
     }
 
@@ -274,6 +281,44 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         row.findViewById(R.id.key_generate).setEnabled(!working);
         row.findViewById(R.id.key_export).setEnabled(key != null && !working);
         row.findViewById(R.id.key_remove).setEnabled(key != null && !working);
+        if (slot == GPG_SIGNING) row.findViewById(R.id.key_verify).setEnabled(key != null && !working);
+    }
+
+    private void showVerification(GpgKey key) {
+        View form = getLayoutInflater().inflate(R.layout.dialog_single_input, findViewById(android.R.id.content), false);
+        TextView label = form.findViewById(R.id.text_content);
+        label.setText(getString(R.string.verification_token_prompt, key.name));
+        EditText input = form.findViewById(R.id.text_input);
+        label.setLabelFor(input.getId());
+        input.setHint(R.string.verification_token);
+        MaterialDialog dialog = new AppDialog(this).title(R.string.verify_key)
+                .customView(form, true).negativeButton(R.string.button_cancel)
+                .positiveButton(R.string.sign_token).show();
+        getActionButton(dialog, WhichButton.POSITIVE).setOnClickListener(v -> {
+            String token = input.getText().toString().trim();
+            if (!token.matches("[^\\s\\p{Cntrl}]+")) {
+                input.setError(getString(R.string.invalid_verification_token));
+                input.requestFocus();
+                return;
+            }
+            dialog.dismiss();
+            setWorking(true);
+            CredentialStorage.signVerificationToken(this, key, token, bytes -> {
+                setWorking(false);
+                showVerificationSignature(new String(bytes, StandardCharsets.US_ASCII));
+            }, () -> {
+                setWorking(false);
+                toast(R.string.error_sign_token);
+            }, () -> setWorking(false));
+        });
+    }
+
+    private void showVerificationSignature(String signature) {
+        new AppDialog(this).title(R.string.verification_signature)
+                .message(getString(R.string.verification_signature_prompt, signature))
+                .negativeButton(R.string.button_close)
+                .positiveButton(R.string.copy_signature, () -> copyText(getString(R.string.verification_signature),
+                        signature, R.string.signature_copied)).show();
     }
 
     private void chooseExportDestination(int slot, boolean publicKey) {
@@ -286,7 +331,8 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         new AppDialog(this).title(publicKey ? R.string.export_public_key : R.string.export_private_key)
                 .showItems(choices, choice -> {
                     if (choice == 2) {
-                        readPublicKey(key, bytes -> copyPublicKey(key, bytes));
+                        readPublicKey(key, bytes -> copyText(key.exportName(true), KeyShareProvider.publicText(bytes),
+                                R.string.public_key_copied));
                         return;
                     }
                     boolean sharing = choice == 1;
@@ -313,13 +359,13 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         }, () -> setWorking(false));
     }
 
-    private void copyPublicKey(LocalKey key, byte[] bytes) {
+    private void copyText(String label, String text, int confirmation) {
         try {
             ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-            clipboard.setPrimaryClip(ClipData.newPlainText(key.exportName(true), KeyShareProvider.publicText(bytes)));
-            if (Build.VERSION.SDK_INT < 33) toast(R.string.public_key_copied);
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text));
+            if (Build.VERSION.SDK_INT < 33) toast(confirmation);
         } catch (SecurityException denied) {
-            toast(R.string.error_copy_public_key);
+            toast(R.string.error_copy_to_clipboard);
         }
     }
 
