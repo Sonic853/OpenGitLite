@@ -15,10 +15,11 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/** JGit also calls Files directly for locks and loose objects, bypassing Repository.getFS(). */
+/** Adapts JGit's JDK calls and JSch's EC parameter lookup for older Android versions. */
 public abstract class JGitAndroidCalls implements AsmClassVisitorFactory<InstrumentationParameters.None> {
     private static final String JAVA = "com/Sonic853/OpenGit/compat/";
     private static final String BRIDGE = JAVA + "AndroidFileAccess";
+    private static final String JSCH_ECDSA = "com.jcraft.jsch.jce.SignatureECDSAN";
     private static final String FUTURE = "java/util/concurrent/CompletableFuture";
     private static final Set<String> INPUT_STREAMS = Set.of("java/io/InputStream",
             "org/eclipse/jgit/util/io/SilentFileInputStream");
@@ -29,12 +30,18 @@ public abstract class JGitAndroidCalls implements AsmClassVisitorFactory<Instrum
 
     @Override
     public boolean isInstrumentable(ClassData data) {
-        return data.getClassName().startsWith("org.eclipse.jgit.");
+        String name = data.getClassName();
+        return name.startsWith("org.eclipse.jgit.") || JSCH_ECDSA.equals(name);
     }
 
     @Override
     public ClassVisitor createClassVisitor(ClassContext context, ClassVisitor next) {
         String className = context.getCurrentClassData().getClassName();
+        if (JSCH_ECDSA.equals(className)) {
+            // Both setPubKey (SSH host) and setPrvKey (client identity) resolve named EC parameters.
+            return new ClassRemapper(next, new SimpleRemapper(
+                    "java/security/AlgorithmParameters", JAVA + "SshEcParameters"));
+        }
         boolean lockFile = className.equals("org.eclipse.jgit.internal.storage.file.LockFile");
         // JGit uses these Java 8 types internally; Android 6 has neither.
         ClassVisitor types = new ClassRemapper(next, new SimpleRemapper(Map.of(

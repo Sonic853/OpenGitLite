@@ -34,6 +34,14 @@ android {
         coreLibraryDesugaringEnabled true
     }
 
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
     lint {
         // The legacy shared-storage picker targets direct APK installation.
         warning 'ExpiredTargetSdkVersion'

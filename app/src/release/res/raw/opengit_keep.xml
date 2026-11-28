@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep the complete launcher set and original toolbar icons, including unused variants. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/ic_launcher*,@drawable/ic_action_stash_delete,@drawable/ic_back,@drawable/ic_drawer" />
