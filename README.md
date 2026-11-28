@@ -1,12 +1,12 @@
 # OpenGitLite
 
-OpenGitLite 是独立的 Android Git 客户端。保留Roboto 字体和自定义对话框。项目和工作区、提交历史与差异、逐行追溯、分支与远程仓库管理、设置、Git 操作通知及[离线帮助](app/src/main/assets/help/index.html)均提供简体中文。提交说明、引用名称及服务器返回的诊断保留原文。原界面汉化：Sonic853。
+OpenGitLite 是独立的 Android Git 客户端。保留Roboto 字体和自定义对话框。仓库和工作区、提交历史与差异、逐行追溯、分支与远程仓库管理、设置、Git 操作通知及[离线帮助](app/src/main/assets/help/index.html)均提供简体中文。提交说明、引用名称及服务器返回的诊断保留原文。原界面汉化：Sonic853。
 
-Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`](app/build.gradle) 的 `jgitVersion` 统一指定：**7.8.1.202611041320-r**（[发布记录](https://repo.maven.apache.org/maven2/org/eclipse/jgit/org.eclipse.jgit/maven-metadata.xml)）。安装包 ID 为 `com.Sonic853.OpenGit.Lite`；Java 命名空间为 `com.Sonic853.OpenGit`，[应用源码](app/src/main/java/Sonic853/OpenGit)和[设备测试](app/src/androidTest/java/Sonic853/OpenGit)都放在各自的 `java/Sonic853/OpenGit/` 目录下。项目列表和设置各自独立；已有的共享存储仓库可以按本地路径重新导入。
+Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`](app/build.gradle) 的 `jgitVersion` 统一指定：**7.8.1.202611041320-r**（[发布记录](https://repo.maven.apache.org/maven2/org/eclipse/jgit/org.eclipse.jgit/maven-metadata.xml)）。安装包 ID 为 `com.Sonic853.OpenGit.Lite`；Java 命名空间为 `com.Sonic853.OpenGit`，[应用源码](app/src/main/java/Sonic853/OpenGit)和[设备测试](app/src/androidTest/java/Sonic853/OpenGit)都放在各自的 `java/Sonic853/OpenGit/` 目录下。仓库列表和设置各自独立；已有的共享存储仓库可以按本地路径重新导入。
 
 ## 构建
 
-用 Android Studio 打开本目录，或准备 JDK 21、Android SDK Platform 36 和 Build Tools 36.0.0，在项目根目录执行：
+用 Android Studio 打开本目录，或准备 JDK 21、Android SDK Platform 36 和 Build Tools 36.0.0，在仓库根目录执行：
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
@@ -14,7 +14,7 @@ Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`
 
 调试包可直接安装：`app/build/outputs/apk/debug/app-debug.apk`。macOS / Linux 上使用 `sh ./gradlew :app:assembleDebug`。首次构建需要联网解析依赖，不需要原 APK 或工程。
 
-Windows 本地发布：在项目根目录的 `local.properties` 中设置 `opengitlite.signingDir` 为签名目录（路径可用 `/`）。目录内使用 `opengit-release.p12` 和当前 Windows 用户的 PowerShell DPAPI 密码文件 `opengit-release.password.dpapi`。运行 `.\gradlew.bat :app:assembleRelease` 即会签名、验签，并生成可安装的 `app/build/outputs/apk/release/OpenGitLite-<版本>.apk`。未配置本地签名目录时，仍生成 `app-release-unsigned.apk`。
+Windows 本地发布：在仓库根目录的 `local.properties` 中设置 `opengitlite.signingDir` 为签名目录（路径可用 `/`）。目录内使用 `opengit-release.p12` 和当前 Windows 用户的 PowerShell DPAPI 密码文件 `opengit-release.password.dpapi`。运行 `.\gradlew.bat :app:assembleRelease` 即会签名、验签，并生成可安装的 `app/build/outputs/apk/release/OpenGitLite-<版本>.apk`。未配置本地签名目录时，仍生成 `app-release-unsigned.apk`。
 
 Release 默认保留类名和成员名：[R8 规则](app/proguard-rules.pro) 使用 `-dontobfuscate`，同时启用代码缩减、优化和未使用资源裁剪，保留所有语言。菜单的 `case R.id` 依赖固定资源 ID，因此在 AGP 9 上使用独立资源缩减器。R8 仍会内联方法，还原崩溃栈行号和内联调用时，请使用同一次构建的 `app/build/outputs/mapping/release/mapping.txt`。
 
@@ -34,7 +34,7 @@ JGit 除了通过 `Repository.getFS()` 访问磁盘，也会直接调用 Java NI
 
 连接 API 23 或以上的模拟器或设备后，运行 `.\gradlew.bat :app:connectedDebugAndroidTest`。设备测试在私有目录和共享存储各建一个临时工作区，验证克隆、fetch、pull、暂存、提交、diff、push，以及远端收到的提交和文件内容。另有锁冲突、锁文件中断、符号链接和 512 个文件的工作区扫描测试。测试无需外网或 Git 凭据。
 
-另外三项回归测试验证：安装包能按 Java 类名打开设置页并加载自定义控件；JGit 和 SSH 的提示使用中文且项目名中的 `%` 原样显示；远程拒绝非快进推送时，服务发出中文失败通知且远程引用未被覆盖。
+另外三项回归测试验证：安装包能按 Java 类名打开设置页并加载自定义控件；JGit 和 SSH 的提示使用中文且仓库名中的 `%` 原样显示；远程拒绝非快进推送时，服务发出中文失败通知且远程引用未被覆盖。
 
 头像测试通过设备内的临时 HTTP 服务验证 Coil 能读取并解码图片，无需访问 Gravatar。[ECDSA 回归测试](app/src/androidTest/java/Sonic853/OpenGit/SshEcdsaTest.java) 通过 JSch 分别对 P-256、P-384 和 P-521 签名、验签，并确认消息被更改后无法通过验证。
 

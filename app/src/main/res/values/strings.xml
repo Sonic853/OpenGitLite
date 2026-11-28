@@ -13,8 +13,8 @@
     <string name="abc_searchview_description_voice">语音搜索</string>
     <string name="abc_shareactionprovider_share_with">分享至</string>
     <string name="abc_shareactionprovider_share_with_application">使用 %1$s 分享</string>
-    <string name="action_add_project">添加项目</string>
-    <string name="action_author">项目凭证</string>
+    <string name="action_add_project">添加仓库</string>
+    <string name="action_author">仓库凭证</string>
     <string name="action_blame">逐行追溯</string>
     <string name="action_branches">分支…</string>
     <string name="action_checkout">检出此提交</string>
@@ -25,10 +25,10 @@
     <string name="action_delete">删除</string>
     <string name="action_delete_branch">删除</string>
     <string name="action_delete_file">删除</string>
-    <string name="action_delete_project">删除项目</string>
-    <string name="action_delete_projects">删除多个项目</string>
+    <string name="action_delete_project">删除仓库</string>
+    <string name="action_delete_projects">删除多个仓库</string>
     <string name="action_diff_file">差异</string>
-    <string name="action_edit_project">修改项目</string>
+    <string name="action_edit_project">修改仓库</string>
     <string name="action_fetch">抓取</string>
     <string name="action_files">文件…</string>
     <string name="action_help">帮助</string>
@@ -41,7 +41,7 @@
     <string name="action_preferences">设置</string>
     <string name="action_pull">拉取</string>
     <string name="action_push">推送</string>
-    <string name="action_refresh_projects">刷新项目</string>
+    <string name="action_refresh_projects">刷新仓库</string>
     <string name="action_remotes">远程仓库…</string>
     <string name="action_remove_file">移除</string>
     <string name="action_revert">还原</string>
@@ -85,6 +85,7 @@
     <string name="button_push">推送</string>
     <string name="button_push_tags">推送标签</string>
     <string name="button_revert">还原</string>
+    <string name="return_to_repository_list">返回仓库列表</string>
     <string name="button_save">保存</string>
     <string name="button_select">选择</string>
     <string name="hint_author">作者姓名</string>
@@ -110,7 +111,7 @@
     <string name="label_message">信息</string>
     <string name="label_password">密码</string>
     <string name="label_private_key">私钥文件</string>
-    <string name="label_project_name">项目名称</string>
+    <string name="label_project_name">仓库名称</string>
     <string name="label_push">推送</string>
     <string name="label_refspec">引用映射（RefSpec）</string>
     <string name="label_refspecs">引用映射</string>
@@ -127,8 +128,8 @@
     <string name="message_clone_now">此仓库尚未克隆。要立即克隆吗？</string>
     <string name="message_clone_repository">克隆仓库</string>
     <string name="message_commit">输入提交说明</string>
-    <string name="message_delete_files">删除项目的本地文件</string>
-    <string name="message_delete_project">删除项目</string>
+    <string name="message_delete_files">删除仓库的本地文件</string>
+    <string name="message_delete_project">删除仓库</string>
     <string name="message_delete_stash">应用成功后删除这条储藏</string>
     <string name="message_include_untracked">包含未跟踪的文件</string>
     <string name="message_project_import">选择已有仓库以导入，或选择空文件夹以克隆</string>
@@ -143,7 +144,7 @@
     <string name="title_activity_help">帮助</string>
     <string name="title_activity_log">提交历史</string>
     <string name="title_activity_preferences">设置</string>
-    <string name="title_activity_project">项目</string>
+    <string name="title_activity_project">仓库</string>
     <string name="title_activity_remote">编辑远程仓库</string>
     <string name="title_activity_remotes">管理远程仓库</string>
     <string name="title_author_data">作者信息</string>
@@ -153,7 +154,7 @@
     <string name="title_dialog_push">推送</string>
     <string name="title_dialog_tag">标签</string>
 
-    <!-- 项目、设置和身份验证 -->
+    <!-- 仓库、设置和身份验证 -->
     <string name="button_retry">重试</string>
     <string name="button_unlock">解锁</string>
     <string name="title_edit">编辑</string>
@@ -163,10 +164,10 @@
     <string name="title_directory_not_empty">目标文件夹不为空</string>
     <string name="confirm_empty_directory">克隆前需要删除此文件夹中的所有内容。要继续吗？</string>
     <string name="confirm_close_without_saving">放弃更改并关闭吗？</string>
-    <string name="confirm_delete_projects">确定要删除所选项目吗？</string>
-    <string name="message_already_cloning">正在克隆此项目</string>
-    <string name="error_project_without_url">此项目未设置克隆地址</string>
-    <string name="error_name_required">项目名称不能为空</string>
+    <string name="confirm_delete_projects">确定要删除所选仓库吗？</string>
+    <string name="message_already_cloning">正在克隆此仓库</string>
+    <string name="error_project_without_url">此仓库未设置克隆地址</string>
+    <string name="error_name_required">仓库名称不能为空</string>
     <string name="error_url_required">克隆地址不能为空</string>
     <string name="error_username_required">用户名不能为空</string>
     <string name="error_path_required">请选择本地文件夹</string>
@@ -264,7 +265,7 @@
     <string name="error_author_required">请输入作者姓名</string>
     <string name="error_email_required">请输入电子邮箱</string>
     <string name="error_password_in_url">请在凭证表单中填写密码，不要将密码放入仓库地址</string>
-    <string name="credential_in_use">此凭证正在被用作默认凭证或已被项目选用，请先更改相应设置。</string>
+    <string name="credential_in_use">此凭证正在被用作默认凭证或已被仓库选用，请先更改相应设置。</string>
     <string name="delete_credential_confirm">删除本地凭证“%1$s”及其保存的密钥？</string>
     <string name="error_save_credential">无法保存凭证设置</string>
     <string name="credential_changed">凭证已更改，请重新执行操作</string>
@@ -275,7 +276,7 @@
     <string name="pref_use_roboto">使用 Roboto 字体</string>
     <string name="pref_show_gravatar">显示 Gravatar 头像</string>
     <string name="pref_paths">路径设置</string>
-    <string name="pref_default_path">默认项目路径</string>
+    <string name="pref_default_path">默认仓库路径</string>
 
     <!-- 工作区和仓库操作 -->
     <string name="title_sort_files">文件排序</string>
@@ -393,7 +394,7 @@
     <string name="fetch_project_failed">抓取“%1$s”失败</string>
     <string name="pull_project_failed">拉取“%1$s”失败</string>
     <string name="push_project_failed">推送“%1$s”失败</string>
-    <string name="project_not_found">找不到此项目</string>
+    <string name="project_not_found">找不到此仓库</string>
     <string name="invalid_certificate">无法验证服务器证书</string>
     <string name="ignore_certificate_once">仅本次忽略</string>
     <string name="push_no_delete">远程仓库不允许删除引用。</string>

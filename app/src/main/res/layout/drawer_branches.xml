@@ -9,4 +9,7 @@
         <androidx.appcompat.widget.SwitchCompat android:layout_gravity="center_vertical" android:id="@+id/toggle_remote" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textOn="@string/remote_branches" android:textOff="@string/local_branches" />
     </LinearLayout>
     <ListView android:id="@+id/list_branches" android:layout_width="fill_parent" android:layout_height="0.0dip" android:dividerHeight="0.0dip" android:layout_weight="1.0" />
+    <Button android:id="@+id/return_to_repository_list" style="?android:attr/borderlessButtonStyle"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+        android:text="@string/return_to_repository_list" android:textColor="@color/appearance_text" />
 </LinearLayout>

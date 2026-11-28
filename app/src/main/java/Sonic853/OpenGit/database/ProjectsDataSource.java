@@ -220,7 +220,7 @@ public class ProjectsDataSource implements AutoCloseable {
                 v.put("state", Project.STATE_UNKNOWN);
                 result = db.insertOrThrow("projects", null, v);
             } else {
-                if (db.update("projects", v, "id=?", new String[]{id}) == 0) throw new SQLException("找不到项目");
+                if (db.update("projects", v, "id=?", new String[]{id}) == 0) throw new SQLException("找不到仓库");
                 result = Long.parseLong(id);
             }
             db.setTransactionSuccessful();

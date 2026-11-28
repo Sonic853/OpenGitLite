@@ -9,9 +9,9 @@
 <body>
     <h3>目录</h3>
     <ul>
-        <li><a href="#manually">手动添加项目</a></li>
+        <li><a href="#manually">手动添加仓库</a></li>
         <li><a href="#github">从 GitHub 或 Bitbucket 导入</a></li>
-        <li><a href="#cloning">克隆项目</a></li>
+        <li><a href="#cloning">克隆仓库</a></li>
         <li><a href="#editing">编辑文件</a></li>
         <li><a href="#staging">暂存更改</a></li>
         <li><a href="#icons">文件状态图标</a></li>
@@ -28,16 +28,16 @@
         <li><a href="#diff">比较差异</a></li>
     </ul>
 
-    <h3 id="manually">手动添加项目</h3>
-    <img src="icons/ic_action_add.png" class="fab" alt="添加项目">
-    <p>在项目列表中点按右下角的加号，填写<strong>项目名称</strong>和<strong>克隆地址</strong>。
+    <h3 id="manually">手动添加仓库</h3>
+    <img src="icons/ic_action_add.png" class="fab" alt="添加仓库">
+    <p>在仓库列表中点按右下角的加号，填写<strong>仓库名称</strong>和<strong>克隆地址</strong>。
         例如，SSH 地址可以是 <span class="url">git@github.com:user/project.git</span>，
         HTTPS 地址可以是 <span class="url">https://github.com/user/project.git</span>。</p>
-    <p><strong>本地路径</strong>是存放工作区的文件夹。点按路径可用目录选择器更改位置，也可以在设置中更改默认项目路径。
+    <p><strong>本地路径</strong>是存放工作区的文件夹。点按路径可用目录选择器更改位置，也可以在设置中更改默认仓库路径。
         如果已有本地 Git 仓库，选择包含 <span class="git">.git</span> 的工作目录即可导入。</p>
     <p>在<strong>设置 → 用户凭证 → 管理凭证</strong>中点右上角的<strong>＋ → 添加本地凭证</strong>，填写作者姓名和电子邮箱，再返回设置选择默认凭证。
-        每个项目可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置中未填写的作者、邮箱和认证信息跟随默认凭证；同为密码认证时，用户名和密码分别继承。</p>
-    <p>在管理凭证页点<strong>＋</strong>左侧的<strong>编辑</strong>。点一行中间的名称可重命名；按住右侧三横线，上下拖动到目标位置后松手即可保存顺序。点左侧红色减号会展开该行的<strong>删除</strong>按钮，点空白处可收起并继续编辑。点删除并确认后才会移除。排列也用于默认凭证和项目的选择列表。删除默认凭证或项目正在使用的凭证前，需先更换相应选择。</p>
+        每个仓库可以跟随默认凭证、选择一个已保存的凭证，或<strong>单独设置</strong>。单独设置中未填写的作者、邮箱和认证信息跟随默认凭证；同为密码认证时，用户名和密码分别继承。</p>
+    <p>在管理凭证页点<strong>＋</strong>左侧的<strong>编辑</strong>。点一行中间的名称可重命名；按住右侧三横线，上下拖动到目标位置后松手即可保存顺序。点左侧红色减号会展开该行的<strong>删除</strong>按钮，点空白处可收起并继续编辑。点删除并确认后才会移除。排列也用于默认凭证和仓库的选择列表。删除默认凭证或仓库正在使用的凭证前，需先更换相应选择。</p>
     <p>根据仓库的要求选择<strong>认证方式</strong>：</p>
     <ul>
         <li><strong>无</strong>：匿名访问，适用于允许公开读取的仓库。</li>
@@ -45,34 +45,35 @@
         <li><strong>私钥文件</strong>：导入或生成 SSH 私钥，导出公钥后可在 Git 服务器登记。使用加密私钥时，应用会询问口令。</li>
     </ul>
     <p>凭证的<strong>签名方式</strong>可选<strong>无</strong>、<strong>SSH 提交签名</strong>或 <strong>GPG 提交签名</strong>。选择「无」时不签名，已保存的两类签名密钥和 SSH 登录私钥都会保留。
-        项目的「单独设置」也默认为「无」。选「继承默认凭证」可跟随默认凭证的签名方式和密钥；指定 SSH 或 GPG 时优先使用项目密钥，未选项目密钥时只继承同一类型的密钥。</p>
+        仓库的「单独设置」也默认为「无」。选「继承默认凭证」可跟随默认凭证的签名方式和密钥；指定 SSH 或 GPG 时优先使用仓库密钥，未选仓库密钥时只继承同一类型的密钥。</p>
     <p>SSH 密钥可生成 ECDSA（P-256、P-384、P-521）或 RSA（2048、3072、4096 位）。GPG 可生成有效期为五年的 Ed25519 或 RSA（3072、4096 位）密钥，也可导入 GnuPG 导出的单个 OpenPGP 私钥（含签名子密钥）。
         生成 GPG 密钥时分别填写姓名和电子邮箱。应用会预填表单中的作者姓名和邮箱，两项都可修改。用于 GitHub 验签时，使用账户已验证的提交邮箱。生成时可设置文件名和口令，私钥备份保留口令保护。</p>
     <p>生成时，「签名子密钥」默认为<strong>不生成</strong>，直接用主密钥签名。选择子密钥算法后，主密钥只用于认证，由独立的子密钥签名。公钥和私钥备份均包含子密钥；也可以导入 GnuPG 的 <span class="git">--export-secret-subkeys</span> 导出文件，将主私钥留在电脑上。</p>
-    <p>在凭证或项目的 GPG 设置里，点<strong>签名密钥</strong>可按完整指纹选择。默认「自动」优先用第一个可用的签名子密钥，没有时才用可签名的主密钥。保存后，Git 提交和密钥验证页的令牌签名都使用该选择；指定密钥失效时，请重新选择。</p>
+    <p>在凭证或仓库的 GPG 设置里，点<strong>签名密钥</strong>可按完整指纹选择。默认「自动」优先用第一个可用的签名子密钥，没有时才用可签名的主密钥。保存后，Git 提交和密钥验证页的令牌签名都使用该选择；指定密钥失效时，请重新选择。</p>
     <p><strong>导出 → 导出公钥</strong>可保存文件、分享或复制完整公钥。在 GitHub 上，SSH 签名公钥添加到「New SSH key → Signing Key」；GPG 公钥从 <span class="git">BEGIN PGP PUBLIC KEY BLOCK</span> 到结尾整段粘贴到「New GPG key」。<strong>导出私钥备份</strong>需再次确认。点按<strong>移除</strong>时请核对私钥名称，确认后保存表单才会生效。</p>
     <p>添加 GPG 公钥后，打开该公钥的<strong>密钥验证页</strong>，复制验证令牌。如果添加公钥时已显示令牌，可直接复制。
-        在应用中打开保存对应 GPG 私钥的凭证或项目，点按<strong>验证</strong>，粘贴令牌并点<strong>生成签名</strong>。若输入有误，点按提示气泡即可清除提示，已输入的内容会保留。有口令的私钥需先解锁。
+        在应用中打开保存对应 GPG 私钥的凭证或仓库，点按<strong>验证</strong>，粘贴令牌并点<strong>生成签名</strong>。若输入有误，点按提示气泡即可清除提示，已输入的内容会保留。有口令的私钥需先解锁。
         点<strong>复制签名</strong>，将完整签名粘贴回<strong>密钥验证页</strong>的「签名」栏并提交。如果令牌已过期，请从该页复制新令牌后重新签名。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
 
     <h3 id="github">从 GitHub 或 Bitbucket 导入</h3>
-    <p>用浏览器打开 GitHub 或 Bitbucket 的项目主页，使用浏览器的分享功能将链接发送给 OpenGitLite。
-        选择 HTTPS 或 SSH 后，应用会填入项目名称和地址，请核对本地路径并选择认证方式。</p>
-    <p>如果项目已导入，分享同一链接会打开项目，或提示克隆尚未下载的仓库。</p>
+    <p>用浏览器打开 GitHub 或 Bitbucket 的仓库主页，使用浏览器的分享功能将链接发送给 OpenGitLite。
+        选择 HTTPS 或 SSH 后，应用会填入仓库名称和地址，请核对本地路径并选择认证方式。</p>
+    <p>如果仓库已导入，分享同一链接会打开仓库，或提示克隆尚未下载的仓库。</p>
 
-    <h3 id="cloning">克隆项目</h3>
+    <h3 id="cloning">克隆仓库</h3>
     <img src="icons/ic_action_clone.png" class="listview" alt="克隆">
-    <p>点按尚未克隆的项目，选择<strong>克隆</strong>。若目标文件夹不为空，应用会先询问是否删除其中的内容。
+    <p>点按尚未克隆的仓库，选择<strong>克隆</strong>。若目标文件夹不为空，应用会先询问是否删除其中的内容。
         要保留文件，请点按<strong>取消</strong>并另选空文件夹。克隆进度显示在通知栏中。</p>
     <p><img src="icons/ic_action_clone.png" class="list white" alt=""> 尚未克隆：点按即可克隆。</p>
     <p><img src="icons/ic_cloned.png" class="list white" alt=""> 已克隆：点按进入工作区。</p>
     <p><img src="icons/ic_cloning.png" class="list white" alt=""> 正在克隆：在通知栏查看进度。</p>
-    <p><img src="icons/ic_failed.png" class="list white" alt=""> 克隆失败：查看通知了解原因，点按项目可重试。</p>
+    <p><img src="icons/ic_failed.png" class="list white" alt=""> 克隆失败：查看通知了解原因，点按仓库可重试。</p>
 
     <h3 id="editing">编辑文件</h3>
-    <p>打开项目后，点按文件夹名称进入下一级目录，点按文件名可用设备上支持该文件类型的应用打开它。
+    <p>打开仓库后，点按文件夹名称进入下一级目录。按系统返回键回到上一级目录，在仓库根目录按返回键则回到仓库列表。
+        点按文件名可用设备上支持该文件类型的应用打开它。
         例如，可以用 <a href="https://vscode.dev">VSCode.dev</a> 编辑文本。</p>
     <p>保存修改并返回工作区后，文件图标会显示更改状态。要把修改写入下一次提交，请先暂存。</p>
 
@@ -111,7 +112,8 @@
     <p><strong>抓取</strong>：下载远程更改并更新远程跟踪引用，保留当前工作区，相当于 <span class="git">git fetch</span>。</p>
 
     <h3 id="branches">切换分支</h3>
-    <p>从屏幕左侧边缘向右滑动，打开分支列表。使用顶部开关在<strong>本地</strong>和<strong>远程</strong>之间切换。</p>
+    <p>从屏幕左侧边缘向右滑动，打开分支列表。使用顶部开关在<strong>本地</strong>和<strong>远程</strong>之间切换。
+        按系统返回键可收起面板；点面板底部的<strong>返回仓库列表</strong>可直接退出当前仓库。</p>
     <p>点按本地分支即可检出，相当于 <span class="git">git checkout &lt;分支&gt;</span>。
         点按远程分支时，需要为跟踪它的本地分支命名，相当于 <span class="git">git checkout -b &lt;本地分支&gt; --track &lt;远程仓库&gt;/&lt;远程分支&gt;</span>。</p>
 

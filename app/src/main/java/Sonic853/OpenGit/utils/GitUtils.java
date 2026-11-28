@@ -96,7 +96,7 @@ public class GitUtils {
             return;
         }
         LocalKey key = project.getSigningKey();
-        if (key == null) throw new IOException("请在项目或凭证中设置 " + mode + " 签名私钥");
+        if (key == null) throw new IOException("请在仓库或凭证中设置 " + mode + " 签名私钥");
         GitCommitSigner.configure(repo, key);
     }
 

@@ -26,18 +26,19 @@ import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.SpinnerAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.adapters.BranchAdapter;
@@ -70,6 +71,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -143,7 +145,7 @@ public class FilesActivity extends UpdatableActivity {
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 GitFile file = (GitFile) FilesActivity.this.mListFiles.getItemAtPosition(position);
                 if (file.isDirectory()) {
-                    FilesActivity.this.mCurrentFolder = ((GitFile) FilesActivity.this.mListFiles.getItemAtPosition(position)).getFile();
+                    FilesActivity.this.mCurrentFolder = file.getFile();
                     FilesActivity.this.refreshFiles(true);
                 } else if (!file.hasState("missing")) {
                     try {
@@ -158,15 +160,21 @@ public class FilesActivity extends UpdatableActivity {
                 }
             }
         });
-        LinearLayout parentFolder = (LinearLayout) findViewById(R.id.parent_folder);
-        parentFolder.setOnClickListener(new View.OnClickListener() {
+        findViewById(R.id.parent_folder).setOnClickListener(v -> openParentFolder());
+        findViewById(R.id.return_to_repository_list).setOnClickListener(v -> finish());
+        DrawerLayout drawerLayout = (DrawerLayout) findViewById(R.id.drawer_layout);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
-            public void onClick(View v) {
-                FilesActivity.this.mCurrentFolder = FilesActivity.this.mCurrentFolder.getParentFile();
-                FilesActivity.this.refreshFiles(true);
+            public void handleOnBackPressed() {
+                if (drawerLayout.isDrawerVisible(GravityCompat.START)) {
+                    drawerLayout.closeDrawer(GravityCompat.START);
+                } else if (toolbar.hasExpandedActionView()) {
+                    toolbar.collapseActionView();
+                } else if (!openParentFolder()) {
+                    finish();
+                }
             }
         });
-        DrawerLayout drawerLayout = (DrawerLayout) findViewById(R.id.drawer_layout);
         this.mDrawerToggle = new ActionBarDrawerToggle(this, drawerLayout, toolbar, R.string.action_open_branches, R.string.action_close_branches) {
             @Override
             public void onDrawerClosed(View view) {
@@ -335,7 +343,8 @@ public class FilesActivity extends UpdatableActivity {
             this.mCurrentFolder = new File(this.mProject.getLocalPath());
             if (previousFolder != null) {
                 File folder = new File(previousFolder);
-                if (folder.isDirectory()) {
+                if (folder.isDirectory() && folder.toPath().normalize().startsWith(
+                        mCurrentFolder.toPath().toAbsolutePath().normalize())) {
                     this.mCurrentFolder = folder;
                 }
             }
@@ -621,6 +630,21 @@ public class FilesActivity extends UpdatableActivity {
         return dialog;
     }
 
+    private boolean openParentFolder() {
+        File parent = getParentFolder();
+        if (parent == null) return false;
+        mCurrentFolder = parent;
+        refreshFiles(true);
+        return true;
+    }
+
+    private File getParentFolder() {
+        if (mCurrentFolder == null || mProject == null) return null;
+        Path root = new File(mProject.getLocalPath()).toPath().toAbsolutePath().normalize();
+        Path parent = mCurrentFolder.toPath().toAbsolutePath().normalize().getParent();
+        return parent != null && parent.startsWith(root) ? mCurrentFolder.getParentFile() : null;
+    }
+
     private void refreshFiles(boolean useCache) {
         if (!useCache || this.mStatus == null) {
             refreshStatus();
@@ -633,8 +657,8 @@ public class FilesActivity extends UpdatableActivity {
         } else {
             ((GitFileAdapter) this.mListFiles.getAdapter()).refill(getFiles(this.mCurrentFolder));
         }
-        File parentFolder = this.mCurrentFolder.getParentFile();
-        if (parentFolder == null || this.mCurrentFolder.equals(new File(this.mProject.getLocalPath()))) {
+        File parentFolder = getParentFolder();
+        if (parentFolder == null) {
             findViewById(R.id.parent_folder).setVisibility(View.GONE);
         } else {
             findViewById(R.id.parent_folder).setVisibility(View.VISIBLE);
@@ -853,7 +877,8 @@ public class FilesActivity extends UpdatableActivity {
             return true;
         }
         if (item.getItemId() == android.R.id.home) {
-            finish();
+            getOnBackPressedDispatcher().onBackPressed();
+            return true;
         }
         switch (item.getItemId()) {
             case R.id.action_author:
