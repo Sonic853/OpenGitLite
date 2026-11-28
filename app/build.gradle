@@ -3,8 +3,10 @@ plugins {
 }
 
 import com.android.build.api.instrumentation.InstrumentationScope
+import com.android.build.api.artifact.SingleArtifact
 import com.Sonic853.OpenGit.gradle.JGitAndroidCalls
 import com.Sonic853.OpenGit.gradle.OpenGitVersion
+import com.Sonic853.OpenGit.gradle.SignLocalApk
 
 def openGitVersion = providers.gradleProperty('opengitliteVersion')
         .getOrElse(OpenGitVersion.beijingDate())
@@ -69,6 +71,28 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         into assetDirectory
     }
     variant.sources.assets.addGeneratedSourceDirectory(icons) { it.assetDirectory }
+}
+
+def localProperties = new Properties()
+def propertiesFile = rootProject.file('local.properties')
+if (propertiesFile.isFile()) propertiesFile.withReader('UTF-8') { localProperties.load(it) }
+def localSigningDir = localProperties.getProperty('opengitlite.signingDir')
+if (localSigningDir) {
+    def signingDir = rootProject.file(localSigningDir)
+    def toolsVersion = android.buildToolsVersion
+    def signer = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${toolsVersion}/lib/apksigner.jar") }
+    androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+        def sign = tasks.register("signLocal${variant.name.capitalize()}Apk", SignLocalApk) {
+            keyStore.set(new File(signingDir, 'opengit-release.p12'))
+            protectedPassword.set(new File(signingDir, 'opengit-release.password.dpapi'))
+            signingScript.set(rootProject.file('gradle/sign-local-apk.ps1'))
+            apkSigner.set(signer)
+        }
+        def request = variant.artifacts.use(sign)
+                .wiredWithDirectories({ it.inputDirectory }, { it.outputDirectory })
+                .toTransformMany(SingleArtifact.APK.INSTANCE)
+        sign.configure { transformation.set(request) }
+    }
 }
 
 dependencies {

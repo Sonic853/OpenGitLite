@@ -12,7 +12,9 @@ Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`
 .\gradlew.bat :app:assembleDebug
 ```
 
-调试包可直接安装：`app/build/outputs/apk/debug/app-debug.apk`。运行 `:app:assembleRelease` 可生成 `app/build/outputs/apk/release/app-release-unsigned.apk`，需签名后安装。macOS / Linux 上使用 `sh ./gradlew :app:assembleDebug`。首次构建需要联网解析依赖，不需要原 APK 或工程。
+调试包可直接安装：`app/build/outputs/apk/debug/app-debug.apk`。macOS / Linux 上使用 `sh ./gradlew :app:assembleDebug`。首次构建需要联网解析依赖，不需要原 APK 或工程。
+
+Windows 本地发布：在项目根目录的 `local.properties` 中设置 `opengitlite.signingDir` 为签名目录（路径可用 `/`）。目录内使用 `opengit-release.p12` 和当前 Windows 用户的 PowerShell DPAPI 密码文件 `opengit-release.password.dpapi`。运行 `.\gradlew.bat :app:assembleRelease` 即会签名、验签，并生成可安装的 `app/build/outputs/apk/release/OpenGitLite-<版本>.apk`。未配置本地签名目录时，仍生成 `app-release-unsigned.apk`。
 
 Release 默认保留类名和成员名：[R8 规则](app/proguard-rules.pro) 使用 `-dontobfuscate`，同时启用代码缩减、优化和未使用资源裁剪，保留所有语言。菜单的 `case R.id` 依赖固定资源 ID，因此在 AGP 9 上使用独立资源缩减器。R8 仍会内联方法，还原崩溃栈行号和内联调用时，请使用同一次构建的 `app/build/outputs/mapping/release/mapping.txt`。
 
