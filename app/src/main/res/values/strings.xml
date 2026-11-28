@@ -204,6 +204,16 @@
     <string name="generate_auth_key">生成 SSH 认证私钥</string>
     <string name="generate_signing_key">生成 SSH 提交签名密钥</string>
     <string name="generate_gpg_key">生成 GPG 提交签名密钥</string>
+    <string name="gpg_primary_algorithm">主密钥算法</string>
+    <string name="gpg_signing_subkey">签名子密钥</string>
+    <string name="gpg_no_subkey">不生成（用主密钥签名）</string>
+    <string name="choose_gpg_signer">选择签名密钥</string>
+    <string name="gpg_current_signer">签名密钥：%1$s</string>
+    <string name="gpg_auto_signer">自动</string>
+    <string name="gpg_auto_prefer_subkey">自动（优先使用签名子密钥）</string>
+    <string name="gpg_primary_key">主密钥</string>
+    <string name="gpg_signer_unavailable">之前指定的签名密钥已不可用，请重新选择。</string>
+    <string name="gpg_no_usable_signers">此密钥中没有可用的签名私钥。</string>
     <string name="gpg_user_id_format" translatable="false">%1$s &lt;%2$s&gt;</string>
     <string name="error_email_invalid">请输入有效的电子邮箱地址</string>
     <string name="ssh_signing_key_required">请先导入或生成 SSH 签名私钥</string>

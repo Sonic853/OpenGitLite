@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -15,20 +16,28 @@ import org.bouncycastle.bcpg.HashAlgorithmTags;
 import org.bouncycastle.bcpg.PublicKeyPacket;
 import org.bouncycastle.bcpg.sig.KeyFlags;
 import org.bouncycastle.openpgp.PGPException;
+import org.bouncycastle.openpgp.PGPKeyPair;
 import org.bouncycastle.openpgp.PGPSignature;
+import org.bouncycastle.openpgp.api.KeyPairGeneratorCallback;
 import org.bouncycastle.openpgp.api.OpenPGPCertificate;
 import org.bouncycastle.openpgp.api.OpenPGPCertificate.OpenPGPComponentKey;
 import org.bouncycastle.openpgp.api.OpenPGPKey;
 import org.bouncycastle.openpgp.api.OpenPGPKey.OpenPGPSecretKey;
+import org.bouncycastle.openpgp.api.OpenPGPKeyGenerator;
 import org.bouncycastle.openpgp.api.SignatureParameters;
 import org.bouncycastle.openpgp.api.bc.BcOpenPGPApi;
+import org.bouncycastle.openpgp.api.exception.KeyPassphraseException;
+import org.bouncycastle.openpgp.operator.PGPKeyPairGenerator;
 
 /** An OpenPGP secret keyring, including its user IDs, certifications and subkeys. */
 public final class GpgKey extends LocalKey {
     private static final BcOpenPGPApi PGP = new BcOpenPGPApi();
     private static final String PURPOSE = "OpenPGP secret key";
+    private static final long VALIDITY_SECONDS = TimeUnit.DAYS.toSeconds(5 * 365);
+    /** Null follows the first usable signing subkey, then the primary key. */
+    public final String signingFingerprint;
 
-    public enum Algorithm {
+    public enum Algorithm implements KeyPairGeneratorCallback {
         ED25519("Ed25519", 0), RSA_3072("RSA 3072", 3072), RSA_4096("RSA 4096", 4096);
 
         private final String label;
@@ -36,28 +45,56 @@ public final class GpgKey extends LocalKey {
 
         Algorithm(String label, int bits) { this.label = label; this.bits = bits; }
         @Override public String toString() { return label; }
+        @Override public PGPKeyPair generateFrom(PGPKeyPairGenerator generator) throws PGPException {
+            return this == ED25519 ? generator.generateLegacyEd25519KeyPair() : generator.generateRsaKeyPair(bits);
+        }
     }
 
-    public GpgKey(String name, String ciphertext) { super(name, ciphertext); }
+    public record SigningChoice(String fingerprint, boolean primary) {}
+
+    public GpgKey(String name, String ciphertext) { this(name, ciphertext, null); }
+
+    public GpgKey(String name, String ciphertext, String signingFingerprint) {
+        super(name, ciphertext);
+        this.signingFingerprint = signingFingerprint;
+    }
+
+    public GpgKey withSigningFingerprint(String fingerprint) { return new GpgKey(name, ciphertext, fingerprint); }
+
+    @Override String cacheKey() {
+        // Imported subkeys can have different passphrases.
+        return signingFingerprint == null ? super.cacheKey() : super.cacheKey() + ":" + signingFingerprint;
+    }
 
     public static GpgKey generate(Algorithm algorithm, String name, String userId, String passphrase)
             throws PGPException, IOException {
+        return generate(algorithm, null, name, userId, passphrase);
+    }
+
+    public static GpgKey generate(Algorithm primary, Algorithm signingSubkey, String name, String userId, String passphrase)
+            throws PGPException, IOException {
         if (userId.trim().isEmpty()) throw new IOException("请填写 GPG 用户标识");
-        SignatureParameters.Callback signingFlags = SignatureParameters.Callback.Util.modifyHashedSubpackets(packets -> {
-            packets.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
+        SignatureParameters.Callback primaryFlags = SignatureParameters.Callback.Util.modifyHashedSubpackets(packets -> {
+            packets.setKeyFlags(false, signingSubkey == null ? KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA : KeyFlags.CERTIFY_OTHER);
             packets.setPreferredHashAlgorithms(false, new int[]{HashAlgorithmTags.SHA512, HashAlgorithmTags.SHA384, HashAlgorithmTags.SHA256});
             // Carry the generator's five-year validity on the v4 user ID certification as well.
-            packets.setKeyExpirationTime(false, TimeUnit.DAYS.toSeconds(5 * 365));
+            packets.setKeyExpirationTime(false, VALIDITY_SECONDS);
             return packets;
         });
         char[] secret = passphrase == null || passphrase.isEmpty() ? null : passphrase.toCharArray();
         try {
             // V4 certificates and iterated CFB secret-key protection interoperate with GnuPG 2.x.
-            OpenPGPKey ring = PGP.generateKey(PublicKeyPacket.VERSION_4, new Date(), false)
-                    .withPrimaryKey(generator -> algorithm == Algorithm.ED25519
-                            ? generator.generateLegacyEd25519KeyPair() : generator.generateRsaKeyPair(algorithm.bits), signingFlags)
-                    .addUserId(userId, signingFlags).build(secret);
-            return store(name, ring);
+            OpenPGPKeyGenerator.WithPrimaryKey builder = PGP.generateKey(PublicKeyPacket.VERSION_4, new Date(), false)
+                    .withPrimaryKey(primary, primaryFlags).addUserId(userId, primaryFlags);
+            if (signingSubkey != null) {
+                // addSigningSubkey binds the SIGN_DATA key and embeds its cross-signature over the primary.
+                builder.addSigningSubkey(signingSubkey, params -> params.setSignatureHashAlgorithm(HashAlgorithmTags.SHA512)
+                        .setHashedSubpacketsFunction(packets -> {
+                            packets.setKeyExpirationTime(false, VALIDITY_SECONDS);
+                            return packets;
+                        }), params -> params.setSignatureHashAlgorithm(HashAlgorithmTags.SHA512));
+            }
+            return store(name, builder.build(secret));
         } finally {
             if (secret != null) Arrays.fill(secret, '\0');
         }
@@ -76,7 +113,7 @@ public final class GpgKey extends LocalKey {
     }
 
     private static GpgKey store(String name, OpenPGPKey ring) throws IOException {
-        signingKey(ring);
+        signingKey(ring, null);
         byte[] bytes = armor(ring.getPGPSecretKeyRing()::encode);
         try {
             if (bytes.length > MAX_KEY_BYTES) throw new IOException("GPG 私钥备份超过 64 KiB");
@@ -102,21 +139,38 @@ public final class GpgKey extends LocalKey {
         }
     }
 
-    private static OpenPGPSecretKey signingKey(OpenPGPKey ring) throws IOException {
+    private static List<OpenPGPSecretKey> usableSigners(OpenPGPKey ring) {
+        List<OpenPGPSecretKey> signers = new ArrayList<>();
         OpenPGPSecretKey primary = null;
         for (OpenPGPComponentKey candidate : ring.getSigningKeys()) {
             OpenPGPSecretKey secret = ring.getSecretKey(candidate);
             if (secret == null || secret.getPGPSecretKey().isPrivateKeyEmpty() || secret.getPGPSecretKey().isExternalKey()
                     || !PGP.getImplementation().policy().isAcceptablePublicKey(candidate.getPGPPublicKey())) continue;
-            if (!secret.isPrimaryKey()) return secret;
-            primary = secret;
+            if (secret.isPrimaryKey()) primary = secret;
+            else signers.add(secret);
         }
-        if (primary == null) throw new IOException("GPG 密钥中没有有效且可用的签名私钥");
-        return primary;
+        if (primary != null) signers.add(primary);
+        return signers;
+    }
+
+    public List<SigningChoice> signingChoices() throws IOException {
+        List<SigningChoice> choices = new ArrayList<>();
+        for (OpenPGPSecretKey key : usableSigners(ring())) {
+            choices.add(new SigningChoice(key.getKeyIdentifier().toString(), key.isPrimaryKey()));
+        }
+        return choices;
+    }
+
+    private static OpenPGPSecretKey signingKey(OpenPGPKey ring, String fingerprint) throws IOException {
+        for (OpenPGPSecretKey key : usableSigners(ring)) {
+            if (fingerprint == null || fingerprint.equals(key.getKeyIdentifier().toString())) return key;
+        }
+        if (fingerprint != null) throw new IOException("指定的 GPG 签名密钥已不可用，请重新选择");
+        throw new IOException("GPG 密钥中没有有效且可用的签名私钥");
     }
 
     boolean canUnlock(String passphrase) throws IOException {
-        OpenPGPSecretKey key = signingKey(ring());
+        OpenPGPSecretKey key = signingKey(ring(), signingFingerprint);
         if (!key.isLocked()) return true;
         if (passphrase == null) return false;
         char[] secret = passphrase.toCharArray();
@@ -133,13 +187,18 @@ public final class GpgKey extends LocalKey {
 
     /** Signs the literal verification token without a trailing newline and returns an ASCII-armored detached signature. */
     byte[] signVerificationToken(String token, String passphrase) throws IOException {
-        if (!canUnlock(passphrase)) return null;
-        return sign(token.getBytes(StandardCharsets.UTF_8), passphrase);
+        return signIfUnlocked(token.getBytes(StandardCharsets.UTF_8), passphrase);
     }
 
     byte[] sign(byte[] data, String passphrase) throws IOException {
-        OpenPGPSecretKey key = signingKey(ring());
-        if (key.isLocked() && passphrase == null) throw new IOException("请先解锁 GPG 签名私钥");
+        byte[] signature = signIfUnlocked(data, passphrase);
+        if (signature == null) throw new IOException("请先解锁 GPG 签名私钥");
+        return signature;
+    }
+
+    private byte[] signIfUnlocked(byte[] data, String passphrase) throws IOException {
+        OpenPGPSecretKey key = signingKey(ring(), signingFingerprint);
+        if (key.isLocked() && passphrase == null) return null;
         char[] secret = passphrase == null ? null : passphrase.toCharArray();
         try {
             // Git/GnuPG 2.x cannot verify OpenPGP SHA3 hashes advertised by some certificates.
@@ -148,6 +207,7 @@ public final class GpgKey extends LocalKey {
                     .sign(new ByteArrayInputStream(data)).get(0).getSignature();
             return armor(signature::encode);
         } catch (PGPException e) {
+            if (key.isLocked() && e instanceof KeyPassphraseException) return null;
             throw new IOException("无法完成 GPG 签名", e);
         } finally {
             if (secret != null) Arrays.fill(secret, '\0');

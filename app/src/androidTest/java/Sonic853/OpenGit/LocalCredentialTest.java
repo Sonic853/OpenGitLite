@@ -97,6 +97,11 @@ public class LocalCredentialTest {
         checkSigningUpgrade(5);
     }
 
+    @Test
+    public void versionSixUpgradeKeepsSigningModeAndDefaultsSignerToAutomatic() {
+        checkSigningUpgrade(6);
+    }
+
     private void checkSigningUpgrade(int version) {
         try (SQLiteDatabase old = SQLiteDatabase.openOrCreateDatabase(isolated.getDatabasePath(PocketDbHelper.DATABASE_NAME), null)) {
             String fields = "author TEXT,email TEXT,authentication INTEGER DEFAULT -1,username TEXT,"
@@ -112,7 +117,7 @@ public class LocalCredentialTest {
                 old.execSQL("ALTER TABLE projects ADD COLUMN commit_signing_disabled INTEGER NOT NULL DEFAULT 0");
                 old.execSQL("UPDATE projects SET commit_signing_disabled=1 WHERE id=3");
             }
-            if (version == 5) {
+            if (version >= 5) {
                 for (String table : new String[]{"projects", "credentials"}) {
                     old.execSQL("ALTER TABLE " + table + " ADD COLUMN signing_mode TEXT");
                     old.execSQL("ALTER TABLE " + table + " ADD COLUMN gpg_key TEXT");
@@ -128,6 +133,11 @@ public class LocalCredentialTest {
                         + " VALUES(8,-1,'GPG','project-pgp','g')");
                 old.execSQL("UPDATE projects SET signing_mode='INHERIT',signing_key='inactive',signing_key_data='i' WHERE id=2");
             }
+            if (version == 6) {
+                old.execSQL("UPDATE credentials SET signing_mode='SSH' WHERE id=1");
+                old.execSQL("UPDATE credentials SET signing_mode='' WHERE id=6");
+                old.execSQL("UPDATE projects SET signing_mode='' WHERE id IN (4,5)");
+            }
             old.setVersion(version);
         }
         try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
@@ -136,7 +146,12 @@ public class LocalCredentialTest {
             assertEquals(Project.INDIVIDUAL, inherited.credentialId);
             assertEquals("a", inherited.getSigningKey().ciphertext);
             assertEquals(SigningMode.INHERIT, inherited.overrides.signingMode);
-            if (version >= 4) {
+            if (version == 6) {
+                // Only signing_mode is authoritative in v6, even when the older switch differs.
+                assertEquals(SigningMode.GPG, custom.getSigningMode());
+                assertNull(custom.overrides.gpgSigningKey.signingFingerprint);
+                custom.overrides.signingMode = SigningMode.SSH;
+            } else if (version >= 4) {
                 assertEquals(SigningMode.NONE, custom.getSigningMode());
                 assertNull(custom.getSigningKey());
                 custom.overrides.signingMode = SigningMode.SSH;
@@ -147,7 +162,7 @@ public class LocalCredentialTest {
                 assertEquals("a", profile.getSigningKey().ciphertext);
                 assertEquals(SigningMode.NONE, profile.overrides.signingMode);
             }
-            if (version == 5) {
+            if (version >= 5) {
                 assertEquals("i", inherited.overrides.signingKey.ciphertext);
                 assertEquals("g", custom.overrides.gpgSigningKey.ciphertext);
                 assertEquals(SigningMode.GPG, db.getProject("8").getSigningMode());
@@ -158,6 +173,7 @@ public class LocalCredentialTest {
                 assertEquals(SigningMode.GPG, signed.signingMode);
                 assertEquals("s", signed.signingKey.ciphertext);
                 assertEquals("p", signed.gpgSigningKey.ciphertext);
+                assertNull(signed.gpgSigningKey.signingFingerprint);
             }
         }
     }
@@ -288,7 +304,9 @@ public class LocalCredentialTest {
         try (ProjectsDataSource db = new ProjectsDataSource(isolated).open()) {
             LocalCredential base = passwordCredential("Signer", "user", "password");
             base.signingKey = new LocalKey("default-ssh", "ssh");
-            base.gpgSigningKey = new GpgKey("default-pgp", "pgp");
+            String baseFingerprint = "1111111111111111111111111111111111111111";
+            String projectFingerprint = "2222222222222222222222222222222222222222";
+            base.gpgSigningKey = new GpgKey("default-pgp", "pgp", baseFingerprint);
             base.signingMode = SigningMode.GPG;
             base.id = db.saveCredential(base);
             db.setDefaultCredential(base.id);
@@ -296,8 +314,9 @@ public class LocalCredentialTest {
             fields.signingMode = SigningMode.INHERIT;
             String id = Long.toString(db.saveProject(null, "custom", URL, "/work", Project.INDIVIDUAL, fields));
             assertEquals("pgp", db.getProject(id).getSigningKey().ciphertext);
+            assertEquals(baseFingerprint, ((GpgKey) db.getProject(id).getSigningKey()).signingFingerprint);
             fields.signingMode = SigningMode.SSH;
-            fields.gpgSigningKey = new GpgKey("custom-pgp", "custom");
+            fields.gpgSigningKey = new GpgKey("custom-pgp", "custom", projectFingerprint);
             db.saveProject(id, "custom", URL, "/work", Project.INDIVIDUAL, fields);
             Project project = db.getProject(id);
             assertEquals("ssh", project.getSigningKey().ciphertext);
@@ -313,8 +332,10 @@ public class LocalCredentialTest {
             }
             project.overrides.signingMode = SigningMode.GPG;
             assertEquals("custom", project.getSigningKey().ciphertext);
+            assertEquals(projectFingerprint, ((GpgKey) project.getSigningKey()).signingFingerprint);
             project.overrides.signingMode = SigningMode.INHERIT;
             assertEquals("pgp", project.getSigningKey().ciphertext);
+            assertEquals(baseFingerprint, ((GpgKey) project.getSigningKey()).signingFingerprint);
             project.overrides.signingMode = SigningMode.NONE;
             assertNull(project.getSigningKey());
         }

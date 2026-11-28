@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -89,7 +90,8 @@ abstract class CredentialFormActivity extends UpdatableActivity {
                 String name = state.getString("key_name" + slot);
                 String data = state.getString("key_data" + slot);
                 if (name == null) keys[slot] = null;
-                else keys[slot] = slot == GPG_SIGNING ? new GpgKey(name, data) : new LocalKey(name, data);
+                else if (slot == GPG_SIGNING) keys[slot] = new GpgKey(name, data, state.getString("gpg_signing_fingerprint"));
+                else keys[slot] = new LocalKey(name, data);
             }
             bindKeyRow(slot);
         }
@@ -200,6 +202,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.remove_key, () -> setKey(slot, null)).show());
         if (slot == GPG_SIGNING) {
+            row.findViewById(R.id.gpg_choose_signer).setOnClickListener(v -> chooseGpgSigner((GpgKey) keys[slot]));
             row.findViewById(R.id.key_verify).setOnClickListener(v -> showVerification((GpgKey) keys[slot]));
         }
         setKey(slot, keys[slot]);
@@ -211,6 +214,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         boolean replacing = keys[slot] != null;
         View form = getLayoutInflater().inflate(R.layout.dialog_generate_key, findViewById(android.R.id.content), false);
         Spinner algorithm = form.findViewById(R.id.key_algorithm);
+        Spinner subkey = form.findViewById(R.id.gpg_subkey_algorithm);
         EditText filename = form.findViewById(R.id.key_filename);
         EditText comment = form.findViewById(R.id.key_comment);
         EditText gpgName = form.findViewById(R.id.gpg_user_name);
@@ -221,7 +225,13 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         int title = signing ? R.string.generate_signing_key : R.string.generate_auth_key;
         if (gpg) {
             title = R.string.generate_gpg_key;
+            ((TextView) form.findViewById(R.id.key_algorithm_label)).setText(R.string.gpg_primary_algorithm);
             algorithm.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, GpgKey.Algorithm.values()));
+            form.findViewById(R.id.gpg_subkey_fields).setVisibility(View.VISIBLE);
+            ArrayAdapter<Object> subkeys = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item);
+            subkeys.add(getString(R.string.gpg_no_subkey));
+            subkeys.addAll(Arrays.asList(GpgKey.Algorithm.values()));
+            subkey.setAdapter(subkeys);
             filename.setHint("git_signing.asc");
             form.findViewById(R.id.key_comment_label).setVisibility(View.GONE);
             comment.setVisibility(View.GONE);
@@ -241,6 +251,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
                 .positiveButton(replacing ? R.string.generate_and_replace : R.string.generate_key).show();
         getActionButton(dialog, WhichButton.POSITIVE).setOnClickListener(v -> {
             Object selected = algorithm.getSelectedItem();
+            GpgKey.Algorithm signingSubkey = subkey.getSelectedItem() instanceof GpgKey.Algorithm choice ? choice : null;
             String input = filename.getText().toString().trim();
             if (input.equals(".") || input.equals("..") || !input.matches("[^/\\\\\\p{Cntrl}]*")) {
                 filename.setError(getString(R.string.invalid_key_filename));
@@ -266,7 +277,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
             passphrase.getText().clear();
             confirmation.getText().clear();
             dialog.dismiss();
-            keyWork(() -> gpg ? GpgKey.generate((GpgKey.Algorithm) selected, name, label, secret)
+            keyWork(() -> gpg ? GpgKey.generate((GpgKey.Algorithm) selected, signingSubkey, name, label, secret)
                     : LocalKey.generate((LocalKey.Algorithm) selected, name, label, secret), key -> setKey(slot, key));
         });
     }
@@ -281,7 +292,39 @@ abstract class CredentialFormActivity extends UpdatableActivity {
         row.findViewById(R.id.key_generate).setEnabled(!working);
         row.findViewById(R.id.key_export).setEnabled(key != null && !working);
         row.findViewById(R.id.key_remove).setEnabled(key != null && !working);
-        if (slot == GPG_SIGNING) row.findViewById(R.id.key_verify).setEnabled(key != null && !working);
+        if (slot == GPG_SIGNING) {
+            row.findViewById(R.id.key_verify).setEnabled(key != null && !working);
+            TextView signer = row.findViewById(R.id.gpg_choose_signer);
+            signer.setEnabled(key != null && !working);
+            if (key instanceof GpgKey gpg) {
+                String selection = gpg.signingFingerprint == null ? getString(R.string.gpg_auto_signer) : formatFingerprint(gpg.signingFingerprint);
+                signer.setText(getString(R.string.gpg_current_signer, selection));
+            } else signer.setText(R.string.choose_gpg_signer);
+        }
+    }
+
+    private static String formatFingerprint(String hex) {
+        return hex.replaceAll("(.{4})(?=.)", "$1 ");
+    }
+
+    private void chooseGpgSigner(GpgKey key) {
+        keyWork(key::signingChoices, choices -> {
+            List<CharSequence> labels = new ArrayList<>();
+            labels.add(getText(R.string.gpg_auto_prefer_subkey));
+            int selected = key.signingFingerprint == null ? 0 : -1;
+            for (GpgKey.SigningChoice choice : choices) {
+                if (choice.fingerprint().equals(key.signingFingerprint)) selected = labels.size();
+                String kind = getString(choice.primary() ? R.string.gpg_primary_key : R.string.gpg_signing_subkey);
+                labels.add(kind + "\n" + formatFingerprint(choice.fingerprint()));
+            }
+            AppDialog dialog = new AppDialog(this).title(R.string.choose_gpg_signer).negativeButton(R.string.button_cancel);
+            if (choices.isEmpty()) dialog.message(R.string.gpg_no_usable_signers);
+            else if (selected < 0) dialog.message(R.string.gpg_signer_unavailable);
+            dialog.showSingleChoice(labels, selected, position -> {
+                String fingerprint = position == 0 ? null : choices.get(position - 1).fingerprint();
+                setKey(GPG_SIGNING, key.withSigningFingerprint(fingerprint));
+            });
+        });
     }
 
     private void showVerification(GpgKey key) {
@@ -481,6 +524,7 @@ abstract class CredentialFormActivity extends UpdatableActivity {
             if (keys[i] == null) continue;
             out.putString("key_name" + i, keys[i].name);
             out.putString("key_data" + i, keys[i].ciphertext);
+            if (keys[i] instanceof GpgKey gpg) out.putString("gpg_signing_fingerprint", gpg.signingFingerprint);
         }
         try {
             out.putString("password_cipher", passwordCipher());

@@ -11,12 +11,13 @@ import org.eclipse.jgit.transport.URIish;
 
 public class PocketDbHelper extends SQLiteOpenHelper {
     public static final String DATABASE_NAME = "PocketGit.db";
-    public static final int DATABASE_VERSION = 6;
+    public static final int DATABASE_VERSION = 7;
     private static final String PROJECT_SIGNING_COLUMN = "commit_signing_disabled INTEGER NOT NULL DEFAULT 0";
     private static final String[] GPG_COLUMNS = {"signing_mode TEXT", "gpg_key TEXT", "gpg_key_data TEXT"};
+    private static final String GPG_SIGNER_COLUMN = "gpg_signing_fingerprint TEXT";
     private static final String FIELDS = "author TEXT, email TEXT, authentication INTEGER NOT NULL DEFAULT -1,"
             + "username TEXT, password_cipher TEXT, privatekey TEXT, private_key_data TEXT, signing_key TEXT, signing_key_data TEXT,"
-            + TextUtils.join(", ", GPG_COLUMNS);
+            + TextUtils.join(", ", GPG_COLUMNS) + ", " + GPG_SIGNER_COLUMN;
 
     public PocketDbHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
@@ -40,15 +41,21 @@ public class PocketDbHelper extends SQLiteOpenHelper {
                 addColumn(db, "credentials", column);
             }
         }
-        // v3/v4 inferred SSH from a key; v5 also had a separate project signing checkbox.
-        // An empty format represents NONE and remains readable by v5. Leave all key data in place.
-        db.execSQL("UPDATE projects SET signing_mode = CASE"
-                + " WHEN credential_id != -1 OR commit_signing_disabled != 0 THEN ''"
-                + " WHEN signing_mode IS NOT NULL THEN signing_mode"
-                + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE 'INHERIT' END");
-        db.execSQL("UPDATE credentials SET signing_mode = CASE"
-                + " WHEN signing_mode IN ('GPG','') THEN signing_mode"
-                + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE '' END");
+        if (oldVersion < 6) {
+            // v3/v4 inferred SSH from a key; v5 also had a separate project signing checkbox.
+            // An empty format represents NONE and remains readable by v5. Leave all key data in place.
+            db.execSQL("UPDATE projects SET signing_mode = CASE"
+                    + " WHEN credential_id != -1 OR commit_signing_disabled != 0 THEN ''"
+                    + " WHEN signing_mode IS NOT NULL THEN signing_mode"
+                    + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE 'INHERIT' END");
+            db.execSQL("UPDATE credentials SET signing_mode = CASE"
+                    + " WHEN signing_mode IN ('GPG','') THEN signing_mode"
+                    + " WHEN COALESCE(signing_key,'') != '' THEN 'SSH' ELSE '' END");
+        }
+        if (oldVersion < 7) {
+            addColumn(db, "projects", GPG_SIGNER_COLUMN);
+            addColumn(db, "credentials", GPG_SIGNER_COLUMN);
+        }
     }
 
     private static void addColumn(SQLiteDatabase db, String table, String definition) {

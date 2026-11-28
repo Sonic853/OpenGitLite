@@ -52,7 +52,8 @@ public class ProjectsDataSource implements AutoCloseable {
         c.privateKey = key(row, "privatekey", "private_key_data");
         c.signingKey = key(row, "signing_key", "signing_key_data");
         String gpg = text(row, "gpg_key");
-        if (!gpg.isEmpty()) c.gpgSigningKey = new GpgKey(gpg, row.getString(row.getColumnIndexOrThrow("gpg_key_data")));
+        if (!gpg.isEmpty()) c.gpgSigningKey = new GpgKey(gpg, row.getString(row.getColumnIndexOrThrow("gpg_key_data")),
+                row.getString(row.getColumnIndexOrThrow("gpg_signing_fingerprint")));
         String mode = text(row, "signing_mode");
         c.signingMode = mode.isEmpty() ? SigningMode.NONE : SigningMode.valueOf(mode);
         return c;
@@ -79,6 +80,7 @@ public class ProjectsDataSource implements AutoCloseable {
         v.put("signing_key_data", c.signingKey == null ? null : c.signingKey.ciphertext);
         v.put("gpg_key", c.gpgSigningKey == null ? null : c.gpgSigningKey.name);
         v.put("gpg_key_data", c.gpgSigningKey == null ? null : c.gpgSigningKey.ciphertext);
+        v.put("gpg_signing_fingerprint", c.gpgSigningKey == null ? null : c.gpgSigningKey.signingFingerprint);
         v.put("signing_mode", c.signingMode == SigningMode.NONE ? "" : c.signingMode.name());
         return v;
     }

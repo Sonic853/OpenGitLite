@@ -13,6 +13,7 @@ import com.afollestad.materialdialogs.MaterialDialog;
 import com.afollestad.materialdialogs.ModalDialog;
 import com.afollestad.materialdialogs.customview.DialogCustomViewExtKt;
 import com.afollestad.materialdialogs.list.DialogListExtKt;
+import com.afollestad.materialdialogs.list.DialogSingleChoiceExtKt;
 import java.util.List;
 import java.util.function.IntConsumer;
 import kotlin.Unit;
@@ -78,6 +79,15 @@ public final class AppDialog {
             return Unit.INSTANCE;
         });
         return show(listDialog);
+    }
+
+    public MaterialDialog showSingleChoice(List<CharSequence> items, int selected, IntConsumer onSelection) {
+        return show(DialogSingleChoiceExtKt.listItemsSingleChoice(dialog, null, items, null, selected, false, -1, -1,
+                (selectedDialog, position, text) -> {
+                    onSelection.accept(position);
+                    selectedDialog.dismiss();
+                    return Unit.INSTANCE;
+                }));
     }
 
     public AppDialog positiveButton(@StringRes int text) {
