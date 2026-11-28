@@ -1,0 +1,84 @@
+plugins {
+    id 'com.android.application'
+}
+
+import com.android.build.api.instrumentation.InstrumentationScope
+import com.Sonic853.OpenGit.gradle.JGitAndroidCalls
+
+abstract class PrepareHelpIcons extends Sync {
+    @OutputDirectory abstract DirectoryProperty getAssetDirectory()
+}
+
+android {
+    namespace 'com.Sonic853.OpenGit'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.Sonic853.OpenGit.Lite'
+        minSdk 23
+        // Preserve access to user-selected working trees in shared storage.
+        targetSdk 28
+        versionCode 1
+        versionName '1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+    }
+
+    lint {
+        // The legacy shared-storage picker targets direct APK installation.
+        warning 'ExpiredTargetSdkVersion'
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA',
+                         'META-INF/versions/*/module-info.class']
+            pickFirsts += ['about.html', 'plugin.properties']
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    variant.instrumentation.transformClassesWith(JGitAndroidCalls, InstrumentationScope.ALL) {}
+    // Use local assets: older WebViews cannot resolve android_res images when the APK ID differs from R's package.
+    def icons = tasks.register("prepare${variant.name.capitalize()}HelpIcons", PrepareHelpIcons) {
+        def page = file('src/main/assets/help/index.html')
+        inputs.file(page)
+        from('src/main/res/drawable-xxhdpi') {
+            include((page.getText('UTF-8') =~ /src="icons\/([^"]+\.png)"/).collect { it[1] })
+            into 'help/icons'
+        }
+        into assetDirectory
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(icons) { it.assetDirectory }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
+
+    implementation 'androidx.appcompat:appcompat:1.8.0'
+    implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.drawerlayout:drawerlayout:1.2.0'
+    implementation 'com.google.android.material:material:1.14.0'
+    implementation 'com.afollestad.material-dialogs:core:3.3.0'
+    implementation 'com.github.castorflex.smoothprogressbar:library:1.1.0'
+    // Coil 3.5+ requires Kotlin 2.4 support, which needs a newer R8 than AGP 9.0 provides.
+    def coilVersion = '3.4.0'
+    implementation "io.coil-kt.coil3:coil:$coilVersion"
+    implementation "io.coil-kt.coil3:coil-network-okhttp:$coilVersion"
+
+    def jgitVersion = '7.8.1.202611041320-r'
+    implementation "org.eclipse.jgit:org.eclipse.jgit:$jgitVersion"
+    implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.jsch:$jgitVersion") {
+        exclude group: 'com.jcraft', module: 'jsch'
+    }
+    implementation 'com.github.mwiede:jsch:2.28.8'
+    implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
+
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+}

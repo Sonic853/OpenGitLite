@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="button_material_dark">#ff5a595b</color>
+    <color name="button_material_light">#ffd6d7d7</color>
+
+    <color name="classic_primary">#607d8b</color>
+    <color name="classic_primary_dark">#455a64</color>
+    <color name="classic_accent">#f50057</color>
+    <color name="classic_selection">#cfd8dc</color>
+    <color name="classic_fab">@color/classic_accent</color>
+
+    <color name="ocean_primary">#275d83</color>
+    <color name="ocean_primary_dark">#173f61</color>
+    <color name="ocean_accent">#0b65a5</color>
+    <color name="ocean_selection">#d2e7f7</color>
+    <color name="ocean_fab">@color/ocean_accent</color>
+
+    <color name="forest_primary">#2d6657</color>
+    <color name="forest_primary_dark">#1e493e</color>
+    <color name="forest_accent">#176b56</color>
+    <color name="forest_selection">#d7e9e0</color>
+    <color name="forest_fab">@color/forest_accent</color>
+
+    <color name="appearance_background">#fafafa</color>
+    <color name="appearance_surface">#ffffff</color>
+    <color name="appearance_panel">#dddddd</color>
+    <color name="appearance_text">#333333</color>
+    <color name="appearance_secondary_text">#626d73</color>
+    <color name="appearance_on_primary">#ffffff</color>
+    <color name="appearance_icon">#323232</color>
+    <color name="appearance_help_code">#725200</color>
+
+    <color name="code_background">#333333</color>
+    <color name="code_text">#ffffff</color>
+    <color name="code_header">#a6b0ff</color>
+    <color name="code_added">#99cc00</color>
+    <color name="code_removed">#ff8080</color>
+    <color name="ref_text">#172328</color>
+    <color name="ref_other">#ff6675</color>
+    <color name="ref_tag">#99cc00</color>
+    <color name="ref_branch">#33b5e5</color>
+    <color name="ref_remote">#ffbb33</color>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer-array name="commit_graph_colors">
+        <item>0xff75caff</item>
+        <item>0xffcf9aff</item>
+        <item>0xffb5dc73</item>
+        <item>0xffffbd6a</item>
+        <item>0xffff9298</item>
+    </integer-array>
+</resources>

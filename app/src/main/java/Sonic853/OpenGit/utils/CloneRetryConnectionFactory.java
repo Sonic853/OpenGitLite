@@ -1,0 +1,38 @@
+package com.Sonic853.OpenGit.utils;
+
+import java.io.IOException;
+import java.net.URL;
+import java.security.GeneralSecurityException;
+import org.eclipse.jgit.transport.http.HttpConnection;
+import org.eclipse.jgit.transport.http.JDKHttpConnectionFactory;
+
+/** Applies the clone notification's explicit certificate exception to one HTTPS origin. */
+final class CloneRetryConnectionFactory extends JDKHttpConnectionFactory {
+    private final URL origin;
+
+    CloneRetryConnectionFactory(URL origin) {
+        this.origin = origin;
+    }
+
+    @Override
+    public GitSession newSession() {
+        GitSession session = super.newSession();
+        return new GitSession() {
+            @Override
+            public HttpConnection configure(HttpConnection connection, boolean sslVerify)
+                    throws IOException, GeneralSecurityException {
+                URL url = connection.getURL();
+                int port = url.getPort() < 0 ? url.getDefaultPort() : url.getPort();
+                int originPort = origin.getPort() < 0 ? origin.getDefaultPort() : origin.getPort();
+                boolean approved = "https".equalsIgnoreCase(url.getProtocol())
+                        && url.getHost().equalsIgnoreCase(origin.getHost()) && port == originPort;
+                return session.configure(connection, sslVerify && !approved);
+            }
+
+            @Override
+            public void close() {
+                session.close();
+            }
+        };
+    }
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <PreferenceCategory android:title="@string/pref_author_defaults">
+        <EditTextPreference android:title="@string/label_author_name" android:key="pref_default_author" android:dialogTitle="@string/label_author_name" android:positiveButtonText="@string/button_ok" android:negativeButtonText="@string/button_cancel" />
+        <EditTextPreference android:title="@string/label_email" android:key="pref_default_email" android:dialogTitle="@string/label_email" android:inputType="textEmailAddress" android:positiveButtonText="@string/button_ok" android:negativeButtonText="@string/button_cancel" />
+    </PreferenceCategory>
+    <PreferenceCategory android:title="@string/pref_appearance">
+        <ListPreference android:title="@string/pref_night_mode" android:dialogTitle="@string/pref_night_mode" android:key="pref_night_mode"
+            android:entries="@array/appearance_modes" android:entryValues="@array/appearance_mode_values" android:defaultValue="light"
+            android:negativeButtonText="@string/button_cancel" />
+        <ListPreference android:title="@string/pref_palette" android:dialogTitle="@string/pref_palette" android:key="pref_palette"
+            android:entries="@array/appearance_palettes" android:entryValues="@array/appearance_palette_values" android:defaultValue="classic"
+            android:negativeButtonText="@string/button_cancel" />
+        <SwitchPreference android:title="@string/pref_use_roboto" android:key="pref_roboto_font" android:defaultValue="true" />
+        <SwitchPreference android:title="@string/pref_show_gravatar" android:key="pref_gravatar" android:defaultValue="true" />
+    </PreferenceCategory>
+    <PreferenceCategory android:title="@string/pref_paths">
+        <Preference android:title="@string/pref_default_path" android:key="pref_default_directory" android:dialogTitle="@string/pref_default_path" />
+    </PreferenceCategory>
+</PreferenceScreen>

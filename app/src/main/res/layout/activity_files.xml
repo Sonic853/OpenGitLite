@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:orientation="vertical" android:id="@+id/main" android:layout_width="fill_parent" android:layout_height="fill_parent"
+  xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <include layout="@layout/widget_toolbar" />
+    <include layout="@layout/widget_progress_bar" />
+    <androidx.drawerlayout.widget.DrawerLayout android:id="@+id/drawer_layout" android:layout_width="fill_parent" android:layout_height="fill_parent">
+        <LinearLayout android:orientation="vertical" android:layout_width="wrap_content" android:layout_height="fill_parent">
+            <LinearLayout android:id="@+id/parent_folder" android:background="?attr/appearanceSelectionBackground" android:padding="16.0dip" android:visibility="gone" android:layout_width="fill_parent" android:layout_height="wrap_content">
+                <ImageView android:layout_width="wrap_content" android:layout_height="fill_parent" android:src="@drawable/ic_up" app:tint="@color/appearance_icon" android:contentDescription="@string/label_folder" />
+                <TextView android:textAppearance="?android:textAppearanceMedium" android:gravity="center_vertical" android:id="@+id/parent_name" android:layout_width="fill_parent" android:layout_height="fill_parent" android:layout_marginLeft="16.0dip" />
+            </LinearLayout>
+            <ListView android:id="@+id/list_files" android:layout_width="fill_parent" android:layout_height="0.0dip" android:layout_weight="1.0" />
+        </LinearLayout>
+        <include layout="@layout/drawer_branches" />
+    </androidx.drawerlayout.widget.DrawerLayout>
+</LinearLayout>

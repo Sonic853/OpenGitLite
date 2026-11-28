@@ -1,0 +1,262 @@
+package com.Sonic853.OpenGit.utils;
+
+import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.Project;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import org.eclipse.jgit.api.AddCommand;
+import org.eclipse.jgit.api.CheckoutCommand;
+import org.eclipse.jgit.api.CloneCommand;
+import org.eclipse.jgit.api.FetchCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.PullCommand;
+import org.eclipse.jgit.api.PushCommand;
+import org.eclipse.jgit.api.ResetCommand;
+import org.eclipse.jgit.api.RmCommand;
+import org.eclipse.jgit.api.TransportCommand;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.diff.DiffEntry;
+import org.eclipse.jgit.diff.DiffFormatter;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ObjectReader;
+import org.eclipse.jgit.lib.ProgressMonitor;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevObject;
+import org.eclipse.jgit.revwalk.RevTag;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
+import org.eclipse.jgit.transport.PushResult;
+import org.eclipse.jgit.transport.SshTransport;
+import org.eclipse.jgit.transport.TransportHttp;
+import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
+import org.eclipse.jgit.treewalk.AbstractTreeIterator;
+import org.eclipse.jgit.treewalk.CanonicalTreeParser;
+import org.eclipse.jgit.treewalk.EmptyTreeIterator;
+import org.eclipse.jgit.util.io.DisabledOutputStream;
+
+public class GitUtils {
+    public static boolean repositoryCloned(Project project) {
+        return new File(project.getLocalPath(), ".git").exists();
+    }
+
+    public static Repository getRepository(Project project) throws IOException {
+        try {
+            return new FileRepositoryBuilder()
+                    .setGitDir(new File(project.getLocalPath(), ".git"))
+                    .readEnvironment()
+                    .build();
+        } catch (IllegalArgumentException invalidConfig) {
+            // BaseRepositoryBuilder may report an invalid existing .git/config before opening it.
+            throw new IOException(invalidConfig.getMessage(), invalidConfig);
+        }
+    }
+
+    public static void cloneRepository(Project project, ProgressMonitor progress) throws GitAPIException {
+        cloneRepository(project, progress, false);
+    }
+
+    public static void cloneRepository(Project project, ProgressMonitor progress, boolean trustCertificateOnce)
+            throws GitAPIException {
+        CloneCommand clone = Git.cloneRepository()
+                .setURI(project.getUrl())
+                .setDirectory(new File(project.getLocalPath()))
+                .setProgressMonitor(progress);
+        configureTransport(project, clone, trustCertificateOnce);
+        clone.call().close();
+    }
+
+    public static void pullRepository(Project project, ProgressMonitor progress, String remote)
+            throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            PullCommand pull = Git.wrap(repository).pull().setRemote(remote).setProgressMonitor(progress);
+            configureTransport(project, pull, false);
+            pull.call();
+        }
+    }
+
+    public static void fetchRepository(Project project, ProgressMonitor progress, String remote)
+            throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            FetchCommand fetch = Git.wrap(repository).fetch().setRemote(remote).setProgressMonitor(progress);
+            configureTransport(project, fetch, false);
+            fetch.call();
+        }
+    }
+
+    public static Iterable<PushResult> pushRepository(Project project, ProgressMonitor progress, String remote, boolean pushTags)
+            throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            PushCommand push = Git.wrap(repository).push().setRemote(remote).setProgressMonitor(progress);
+            if (pushTags) {
+                push.setPushTags();
+            }
+            configureTransport(project, push, false);
+            return push.call();
+        }
+    }
+
+    private static void configureTransport(Project project, TransportCommand<?, ?> command, boolean trustCertificateOnce) {
+        if (project.getAuthentication() == Project.PASSWORD) {
+            String password = CredentialStorage.getPassword(project);
+            command.setCredentialsProvider(new UsernamePasswordCredentialsProvider(
+                    project.getUsername(), password == null ? "" : password));
+        }
+        command.setTransportConfigCallback(transport -> {
+            if (transport instanceof SshTransport ssh) {
+                ssh.setSshSessionFactory(new ProjectSshSessionFactory(project));
+            } else if (trustCertificateOnce && transport instanceof TransportHttp http) {
+                try {
+                    URL approved = new URL(project.getUrl());
+                    if ("https".equalsIgnoreCase(approved.getProtocol())) {
+                        http.setHttpConnectionFactory(new CloneRetryConnectionFactory(approved));
+                    }
+                } catch (MalformedURLException ignored) {
+                    // A Git remote alias has no explicit HTTPS origin to approve.
+                }
+            }
+        });
+    }
+
+    public static String getFilePattern(Project project, File file) throws IOException {
+        // Git paths name the link itself, even if it points outside the working tree.
+        Path root = new File(project.getLocalPath()).toPath().toAbsolutePath().normalize();
+        Path selection = file.toPath().toAbsolutePath().normalize();
+        if (!selection.startsWith(root)) {
+            throw new IOException("路径不在工作区内：" + file);
+        }
+        return root.relativize(selection).toString();
+    }
+
+    public static void stageFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            AddCommand add = Git.wrap(repository).add();
+            for (GitFile file : files) {
+                add.addFilepattern(getFilePattern(project, file.getFile()));
+            }
+            add.call();
+        }
+    }
+
+    public static void unstageFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            ResetCommand reset = Git.wrap(repository).reset().setRef("HEAD");
+            for (GitFile file : files) {
+                reset.addPath(getFilePattern(project, file.getFile()));
+            }
+            reset.call();
+        }
+    }
+
+    public static void removeFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            RmCommand remove = Git.wrap(repository).rm().setCached(true);
+            for (GitFile file : files) {
+                remove.addFilepattern(getFilePattern(project, file.getFile()));
+            }
+            remove.call();
+        }
+    }
+
+    public static void revertFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            CheckoutCommand checkout = Git.wrap(repository).checkout();
+            for (GitFile file : files) {
+                checkout.addPath(getFilePattern(project, file.getFile()));
+            }
+            checkout.call();
+        }
+    }
+
+    public static void revert(Project project) throws GitAPIException, IOException {
+        try (Repository repository = getRepository(project)) {
+            Git.wrap(repository).reset().setRef("HEAD").setMode(ResetCommand.ResetType.HARD).call();
+        }
+    }
+
+    public static String formatDate(int time) {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(time * 1000L));
+    }
+
+    public static String formatDateShort(int time) {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(time * 1000L));
+    }
+
+    public static List<DiffEntry> getDiffList(Repository repository, RevCommit commit, RevWalk walk)
+            throws IOException {
+        try (DiffFormatter formatter = new DiffFormatter(DisabledOutputStream.INSTANCE)) {
+            formatter.setRepository(repository);
+            if (commit.getParentCount() == 0) {
+                return formatter.scan(null, commit.getTree());
+            }
+            List<DiffEntry> entries = new ArrayList<>();
+            for (RevCommit parent : commit.getParents()) {
+                entries.addAll(formatter.scan(walk.parseCommit(parent).getTree(), commit.getTree()));
+            }
+            return entries;
+        }
+    }
+
+    public static String getDiffText(Repository repository, DiffEntry entry) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (DiffFormatter formatter = new DiffFormatter(output)) {
+            formatter.setRepository(repository);
+            formatter.format(entry);
+        }
+        return output.toString(StandardCharsets.UTF_8.name());
+    }
+
+    public static AbstractTreeIterator prepareTreeParser(Repository repository, String revision) throws IOException {
+        ObjectId tree = repository.resolve(revision + "^{tree}");
+        if (tree == null) {
+            return new EmptyTreeIterator();
+        }
+        try (ObjectReader reader = repository.newObjectReader()) {
+            return new CanonicalTreeParser(null, reader, tree);
+        }
+    }
+
+    public List<Tag> getTags(Repository repository) throws GitAPIException, IOException {
+        List<Tag> tags = new ArrayList<>();
+        try (RevWalk walk = new RevWalk(repository)) {
+            for (Ref ref : Git.wrap(repository).tagList().call()) {
+                RevObject object = walk.parseAny(ref.getObjectId());
+                if (object instanceof RevTag tag) {
+                    tags.add(new Tag(tag.getTagName(), tag.getFullMessage()));
+                } else if (object instanceof RevCommit) {
+                    tags.add(new Tag(Repository.shortenRefName(ref.getName()), ""));
+                }
+            }
+        }
+        return tags;
+    }
+
+    public static class Tag {
+        private final String name;
+        private final String message;
+
+        public Tag(String name, String message) {
+            this.name = name;
+            this.message = message;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+    }
+}

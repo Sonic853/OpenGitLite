@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:orientation="horizontal" android:layout_width="fill_parent" android:layout_height="wrap_content"
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView android:typeface="monospace" android:textColor="@color/code_added" android:ellipsize="end" android:id="@+id/text_author" android:background="@color/code_background" android:layout_width="120.0dip" android:layout_height="wrap_content" android:maxLines="1" android:lines="1" />
+    <TextView android:typeface="monospace" android:textColor="@color/code_removed" android:id="@+id/text_commit" android:background="@color/code_background" android:layout_width="80.0dip" android:layout_height="wrap_content" android:maxLines="1" android:lines="1" />
+    <TextView android:typeface="monospace" android:textColor="@color/code_text" android:id="@+id/text_line_text" android:background="@color/code_background" android:layout_width="fill_parent" android:layout_height="wrap_content" android:maxLines="1" android:lines="1" android:textIsSelectable="true" />
+</LinearLayout>

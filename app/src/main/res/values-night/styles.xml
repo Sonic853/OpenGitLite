@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PocketGit.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">?attr/colorAccent</item>
+        <item name="android:colorBackgroundFloating">@color/appearance_surface</item>
+    </style>
+</resources>

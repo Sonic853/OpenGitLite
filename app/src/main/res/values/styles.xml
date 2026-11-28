@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppBaseTheme" parent="@style/Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/appearance_background</item>
+        <item name="android:colorBackground">@color/appearance_background</item>
+        <item name="colorBackgroundFloating">@color/appearance_surface</item>
+        <item name="android:textColorPrimary">@color/appearance_text</item>
+        <item name="android:textColor">@color/appearance_text</item>
+        <item name="android:activatedBackgroundIndicator">@drawable/list_activated_background</item>
+        <item name="android:dialogTheme">@style/PocketGit.Dialog</item>
+        <item name="android:alertDialogTheme">@style/PocketGit.Dialog</item>
+        <item name="android:statusBarColor">?attr/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:actionModeBackground">?attr/colorPrimaryDark</item>
+        <item name="actionModeBackground">?attr/colorPrimaryDark</item>
+        <item name="android:actionModeCloseDrawable">@drawable/ic_action_close</item>
+        <item name="actionModeCloseDrawable">@drawable/ic_action_close</item>
+        <item name="android:actionMenuTextColor">@color/appearance_on_primary</item>
+        <item name="actionMenuTextColor">@color/appearance_on_primary</item>
+        <item name="md_background_color">@color/appearance_surface</item>
+        <item name="md_color_title">@color/appearance_text</item>
+        <item name="md_color_content">@color/appearance_text</item>
+        <item name="md_color_button_text">?attr/colorAccent</item>
+        <item name="spbStyle">@style/SmoothProgressBar</item>
+        <item name="windowActionModeOverlay">true</item>
+    </style>
+    <style name="AppTheme" parent="@style/AppBaseTheme">
+        <item name="colorPrimary">@color/classic_primary</item>
+        <item name="colorPrimaryDark">@color/classic_primary_dark</item>
+        <item name="colorAccent">@color/classic_accent</item>
+        <item name="appearanceSelectionBackground">@color/classic_selection</item>
+        <item name="appearanceFabBackground">@color/classic_fab</item>
+    </style>
+    <style name="AppTheme.Ocean">
+        <item name="colorPrimary">@color/ocean_primary</item>
+        <item name="colorPrimaryDark">@color/ocean_primary_dark</item>
+        <item name="colorAccent">@color/ocean_accent</item>
+        <item name="appearanceSelectionBackground">@color/ocean_selection</item>
+        <item name="appearanceFabBackground">@color/ocean_fab</item>
+    </style>
+    <style name="AppTheme.Forest">
+        <item name="colorPrimary">@color/forest_primary</item>
+        <item name="colorPrimaryDark">@color/forest_primary_dark</item>
+        <item name="colorAccent">@color/forest_accent</item>
+        <item name="appearanceSelectionBackground">@color/forest_selection</item>
+        <item name="appearanceFabBackground">@color/forest_fab</item>
+    </style>
+    <style name="PocketGit.ActionBar" parent="@style/ThemeOverlay.AppCompat.Dark.ActionBar">
+        <item name="android:textColorPrimary">@color/appearance_on_primary</item>
+        <item name="android:textColorHint">@color/appearance_on_primary</item>
+        <item name="subtitleTextColor">@color/appearance_on_primary</item>
+        <item name="android:actionMenuTextColor">@color/appearance_on_primary</item>
+        <item name="actionMenuTextColor">@color/appearance_on_primary</item>
+    </style>
+    <style name="PocketGit.Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">?attr/colorAccent</item>
+        <item name="android:colorBackgroundFloating">@color/appearance_surface</item>
+    </style>
+</resources>

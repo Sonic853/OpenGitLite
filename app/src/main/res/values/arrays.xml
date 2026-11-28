@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="values_authentication">
+        <item>无</item>
+        <item>@string/label_password</item>
+        <item>@string/label_private_key</item>
+    </string-array>
+    <string-array name="appearance_modes">
+        <item>@string/appearance_light</item>
+        <item>@string/appearance_dark</item>
+        <item>@string/appearance_system</item>
+    </string-array>
+    <string-array name="appearance_mode_values" translatable="false">
+        <item>light</item>
+        <item>dark</item>
+        <item>system</item>
+    </string-array>
+    <string-array name="appearance_palettes">
+        <item>@string/palette_classic</item>
+        <item>@string/palette_ocean</item>
+        <item>@string/palette_forest</item>
+    </string-array>
+    <string-array name="appearance_palette_values" translatable="false">
+        <item>classic</item>
+        <item>ocean</item>
+        <item>forest</item>
+    </string-array>
+    <integer-array name="commit_graph_colors">
+        <item>0xff0099cc</item>
+        <item>0xff9933cc</item>
+        <item>0xff669900</item>
+        <item>0xffff8800</item>
+        <item>0xffcc0000</item>
+    </integer-array>
+</resources>
