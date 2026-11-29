@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="32dp" android:height="32dp" android:viewportWidth="32" android:viewportHeight="32">
-    <path android:strokeColor="@color/appearance_icon" android:strokeWidth="1.5"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M10.5,13.25 H21.5 V17.5 H10.5 Z M14.5,15.375 H17.5" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <vector android:width="32dp" android:height="32dp" android:viewportWidth="32" android:viewportHeight="32">
+            <path android:fillColor="@color/appearance_icon"
+                android:pathData="M18,21 H28 Q30,21 30,23 V28.5 Q30,30.5 28,30.5 H18 Z" />
+            <path android:strokeColor="@color/appearance_surface" android:strokeWidth="1.1"
+                android:strokeLineCap="round" android:strokeLineJoin="round"
+                android:pathData="M22.35,23.4 H28.05 V28.1 H22.35 Z M24.4,25.75 H26" />
+        </vector>
+    </item>
+    <item android:drawable="@drawable/ic_lfs_badge" />
+</layer-list>

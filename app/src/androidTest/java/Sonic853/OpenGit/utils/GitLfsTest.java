@@ -4,6 +4,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.SystemClock;
 import android.text.format.Formatter;
 import android.view.MenuItem;
@@ -360,7 +361,8 @@ public class GitLfsTest {
     }
 
     private void awaitFileIcon(FilesActivity files, File target, int description) throws Exception {
-        await("Expected file icon for " + target.getName() + " (" + description + ")", () -> main(() -> {
+        BitmapDrawable original = main(() -> (BitmapDrawable) files.getDrawable(R.drawable.ic_file));
+        await("Original file icon and expected LFS badge for " + target.getName() + " (" + description + ")", () -> main(() -> {
             ListView list = files.findViewById(R.id.list_files);
             for (int i = 0; i < list.getChildCount(); i++) {
                 GitFile file = (GitFile) list.getItemAtPosition(list.getFirstVisiblePosition() + i);
@@ -368,8 +370,9 @@ public class GitLfsTest {
                 View row = list.getChildAt(i);
                 ImageView icon = row.findViewById(R.id.file_icon);
                 ImageView badge = row.findViewById(R.id.file_lfs_state);
-                boolean hasSymbol = description != 0 && description != R.string.lfs_state_unmatched;
-                return (badge.getDrawable() != null) == hasSymbol
+                return icon.getDrawable() instanceof BitmapDrawable base
+                        && base.getBitmap().sameAs(original.getBitmap())
+                        && (badge.getDrawable() != null) == (description != 0)
                         && (description == 0 ? icon.getContentDescription() == null
                         : files.getString(description).equals(icon.getContentDescription()));
             }
