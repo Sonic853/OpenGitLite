@@ -3,6 +3,8 @@ package com.Sonic853.OpenGit.utils;
 import android.os.Looper;
 import com.Sonic853.OpenGit.compat.AndroidFileAccess;
 import com.Sonic853.OpenGit.compat.StreamReads;
+import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.GitFile.LfsState;
 import com.Sonic853.OpenGit.data.Project;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
@@ -16,6 +18,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.URISyntaxException;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -23,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -54,7 +58,9 @@ import org.eclipse.jgit.revwalk.ObjectWalk;
 import org.eclipse.jgit.revwalk.RevObject;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.URIish;
+import org.eclipse.jgit.treewalk.FileTreeIterator;
 import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.treewalk.filter.PathFilterGroup;
 import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.util.LfsFactory;
 import org.eclipse.jgit.util.SystemReader;
@@ -299,6 +305,48 @@ public final class GitLfs extends LfsFactory {
 
     private record IndexedPointer(DirCacheEntry entry, File target, byte[] bytes, LfsPointer pointer) {}
 
+    /** Inspect the listed work-tree files using local metadata and bounded pointer reads. */
+    public static void markFileStates(Repository repository, List<GitFile> files) throws IOException {
+        if (!LfsFactory.getInstance().isEnabled(repository)) return;
+        Path workTree = repository.getWorkTree().toPath().toAbsolutePath().normalize();
+        Map<String, GitFile> rows = new HashMap<>();
+        for (GitFile file : files) {
+            if (file.isDirectory() || file.hasState(GitFile.MISSING)) continue;
+            Path path = file.getFile().toPath().toAbsolutePath().normalize();
+            if (path.startsWith(workTree)) rows.put(workTree.relativize(path).toString(), file);
+        }
+        if (rows.isEmpty()) return;
+
+        File root = repository.getWorkTree().getCanonicalFile();
+        DirCache index = null;
+        try (TreeWalk walk = new TreeWalk(repository)) {
+            walk.addTree(new FileTreeIterator(repository));
+            walk.setRecursive(true);
+            walk.setFilter(PathFilterGroup.createFromStrings(rows.keySet()));
+            while (walk.next()) {
+                String path = walk.getPathString();
+                GitFile file = rows.get(path);
+                if (file == null || (walk.getRawMode(0) & FileMode.TYPE_MASK) != FileMode.TYPE_FILE
+                        || !hasLfsFilter(walk.getAttributes().get(Constants.ATTR_FILTER))) continue;
+                byte[] bytes = readWorkTreePointer(root, new File(root, path));
+                LfsPointer pointer = pointer(bytes);
+                if (pointer == null) {
+                    file.setLfsState(LfsState.LOCAL_CONTENT);
+                    continue;
+                }
+                if (index == null) index = repository.readDirCache();
+                DirCacheEntry entry = index.getEntry(path);
+                if (!isTrackedFile(entry) || !Arrays.equals(bytes, indexedPointerBytes(entry, walk.getObjectReader()))) {
+                    // Opening only restores a pointer that matches a stage-zero index entry.
+                    file.setLfsState(LfsState.UNMATCHED_POINTER);
+                    continue;
+                }
+                file.setLfsState(LfsTransfer.cachedFile(repository, pointer) != null
+                        ? LfsState.CACHED_POINTER : LfsState.REMOTE_POINTER);
+            }
+        }
+    }
+
     static boolean mightBePointer(File file) {
         long size = file.length();
         return size > 0 && size <= MAX_POINTER;
@@ -421,17 +469,23 @@ public final class GitLfs extends LfsFactory {
 
     private static IndexedPointer indexedPointer(Repository repository, DirCacheEntry entry, File target,
             ObjectReader reader, byte[] expected) throws IOException {
-        ObjectLoader blob = reader.open(entry.getObjectId(), Constants.OBJ_BLOB);
-        if (blob.getSize() > MAX_POINTER || expected != null && blob.getSize() != expected.length) return null;
-        byte[] bytes = blob.getCachedBytes(MAX_POINTER);
-        if (expected != null && !Arrays.equals(expected, bytes)) return null;
+        byte[] bytes = indexedPointerBytes(entry, reader);
+        if (bytes == null || expected != null && !Arrays.equals(expected, bytes)) return null;
         LfsPointer pointer = pointer(bytes);
         return pointer == null || !isLfsPath(repository, entry.getPathString()) ? null
                 : new IndexedPointer(entry, target, bytes, pointer);
     }
 
+    private static byte[] indexedPointerBytes(DirCacheEntry entry, ObjectReader reader) throws IOException {
+        ObjectLoader blob = reader.open(entry.getObjectId(), Constants.OBJ_BLOB);
+        return blob.getSize() > MAX_POINTER ? null : blob.getCachedBytes(MAX_POINTER);
+    }
+
     private static boolean isLfsPath(Repository repository, String path) throws IOException {
-        Attribute filter = getAttributesForPath(repository, path).get(Constants.ATTR_FILTER);
+        return hasLfsFilter(getAttributesForPath(repository, path).get(Constants.ATTR_FILTER));
+    }
+
+    private static boolean hasLfsFilter(Attribute filter) {
         return filter != null && "lfs".equals(filter.getValue());
     }
 

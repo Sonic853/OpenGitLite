@@ -180,6 +180,10 @@
     <string name="error_path_not_directory">本地路径必须是文件夹</string>
     <string name="lfs_on_demand">按需下载 Git LFS 文件</string>
     <string name="lfs_confirm_mib">打开 LFS 文件的下载确认阈值（MiB）</string>
+    <string name="lfs_state_local">LFS：正文在本地</string>
+    <string name="lfs_state_cached">LFS：仅指针，有缓存，可离线恢复</string>
+    <string name="lfs_state_download">LFS：仅指针，待下载</string>
+    <string name="lfs_state_unmatched">LFS：仅指针，与暂存区不一致</string>
     <string name="error_lfs_confirm_mib">请输入非负整数</string>
     <string name="error_key_required">请选择私钥文件</string>
     <string name="error_key_not_found">找不到私钥文件</string>

@@ -6,10 +6,13 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.SystemClock;
 import android.text.format.Formatter;
+import android.view.MenuItem;
 import android.view.View;
 import android.widget.CheckBox;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
+import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.platform.view.inspector.WindowInspectorCompat;
@@ -277,7 +280,7 @@ public class GitLfsTest {
         }
     }
 
-    @Test public void fileListConfirmsAnOversizeDownloadAndOffersReleaseAllWithCacheCleanup() throws Exception {
+    @Test public void fileListShowsLfsStatesThroughDownloadAndRelease() throws Exception {
         byte[] data = payload(32801, 131);
         LfsPointer pointer = pointer(data);
         LfsSettings mode = new LfsSettings(true, 0);
@@ -286,6 +289,12 @@ public class GitLfsTest {
              ProjectsDataSource db = new ProjectsDataSource(app).open()) {
             Project work = checkout("file-list", origin, mode);
             assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            File asset = file(work, ASSET);
+            File alias = file(work, "editable.bin");
+            File plainPointer = file(work, "a-pointer.txt");
+            File unmatched = file(work, "a-pointer.bin");
+            Files.write(plainPointer.toPath(), pointerBytes(pointer));
+            Files.write(unmatched.toPath(), pointerBytes(pointer));
             int id = (int) db.saveProject(null, work.getName(), work.getUrl(), work.getLocalPath(),
                     Project.INDIVIDUAL, work.overrides, mode);
             IntentFilter viewer = new IntentFilter(Intent.ACTION_VIEW);
@@ -297,7 +306,9 @@ public class GitLfsTest {
                 assertEquals(mode, db.getProject(Integer.toString(id)).getLfsSettings());
                 files = (FilesActivity) instrumentation.startActivitySync(new Intent(app, FilesActivity.class)
                         .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                File asset = file(work, ASSET);
+                awaitFileIcon(files, asset, R.string.lfs_state_download);
+                awaitFileIcon(files, plainPointer, 0);
+                awaitFileIcon(files, unmatched, R.string.lfs_state_unmatched);
                 tapFile(files, asset);
                 confirmOpenDialog(app.getString(R.string.lfs_download_open_confirm, ASSET,
                         Formatter.formatFileSize(app, data.length)), false);
@@ -309,22 +320,35 @@ public class GitLfsTest {
                         Formatter.formatFileSize(app, data.length)), true);
                 await("File opened after the download", () -> opened.getHits() == 1);
                 assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+                awaitFileIcon(files, asset, R.string.lfs_state_local);
+                awaitFileIcon(files, alias, R.string.lfs_state_cached);
 
                 Toolbar toolbar = files.findViewById(R.id.action_bar);
-                assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
-                await("Release all confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
+                ListView list = files.findViewById(R.id.list_files);
                 main(() -> {
-                    CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
-                    assertFalse(clean.isChecked());
-                    clean.setChecked(true);
-                    assertTrue(dialogView(com.afollestad.materialdialogs.R.id.md_button_positive).performClick());
+                    MenuItem searchItem = toolbar.getMenu().findItem(R.id.search_view);
+                    assertTrue(searchItem.expandActionView());
+                    SearchView search = (SearchView) searchItem.getActionView();
+                    search.setQuery(ASSET, false);
+                    search.clearFocus();
                     return null;
                 });
+                await("Search shows only the requested filename", () -> main(() -> list.getCount() == 1));
+                awaitFileIcon(files, asset, R.string.lfs_state_local);
+
+                int requestCount = lfs.server.getRequestCount();
+                confirmReleaseAll(toolbar, false);
+                awaitFileIcon(files, asset, R.string.lfs_state_cached);
+                assertEquals(requestCount, lfs.server.getRequestCount());
+
+                confirmReleaseAll(toolbar, true);
                 try (Repository repository = GitUtils.getRepository(work)) {
                     var cached = new Lfs(repository).getMediaFile(pointer.getOid());
                     await("File released and remote-backed cache removed",
                             () -> asset.length() == pointerBytes(pointer).length && !Files.exists(cached));
                 }
+                awaitFileIcon(files, asset, R.string.lfs_state_download);
+                assertEquals(1, (int) main(list::getCount));
                 assertArrayEquals(pointerBytes(pointer), Files.readAllBytes(asset.toPath()));
                 lfs.assertHealthy();
             } finally {
@@ -333,6 +357,36 @@ public class GitLfsTest {
                 db.deleteProject(id);
             }
         }
+    }
+
+    private void awaitFileIcon(FilesActivity files, File target, int description) throws Exception {
+        await("Expected file icon for " + target.getName() + " (" + description + ")", () -> main(() -> {
+            ListView list = files.findViewById(R.id.list_files);
+            for (int i = 0; i < list.getChildCount(); i++) {
+                GitFile file = (GitFile) list.getItemAtPosition(list.getFirstVisiblePosition() + i);
+                if (file == null || !target.equals(file.getFile())) continue;
+                View row = list.getChildAt(i);
+                ImageView icon = row.findViewById(R.id.file_icon);
+                ImageView badge = row.findViewById(R.id.file_lfs_state);
+                boolean hasSymbol = description != 0 && description != R.string.lfs_state_unmatched;
+                return (badge.getDrawable() != null) == hasSymbol
+                        && (description == 0 ? icon.getContentDescription() == null
+                        : files.getString(description).equals(icon.getContentDescription()));
+            }
+            return false;
+        }));
+    }
+
+    private void confirmReleaseAll(Toolbar toolbar, boolean cleanup) throws Exception {
+        assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+        await("Release all confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
+        main(() -> {
+            CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
+            assertFalse(clean.isChecked());
+            clean.setChecked(cleanup);
+            assertTrue(dialogView(com.afollestad.materialdialogs.R.id.md_button_positive).performClick());
+            return null;
+        });
     }
 
     private void tapFile(FilesActivity files, File target) throws Exception {

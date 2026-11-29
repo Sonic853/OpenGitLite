@@ -50,6 +50,7 @@ import com.Sonic853.OpenGit.adapters.GitFileAdapter;
 import com.Sonic853.OpenGit.adapters.RemoteAdapter;
 import com.Sonic853.OpenGit.adapters.StashAdapter;
 import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.GitFile.LfsState;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.dialogs.AppDialog;
@@ -66,6 +67,7 @@ import com.Sonic853.OpenGit.utils.CredentialStorage;
 import com.Sonic853.OpenGit.utils.FileComparator;
 import com.Sonic853.OpenGit.utils.FileUtils;
 import com.Sonic853.OpenGit.utils.FontUtils;
+import com.Sonic853.OpenGit.utils.GitLfs;
 import com.Sonic853.OpenGit.utils.GitLfs.PendingFile;
 import com.Sonic853.OpenGit.utils.GitLfs.ReleaseResult;
 import com.Sonic853.OpenGit.utils.GitUtils;
@@ -80,9 +82,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -98,10 +98,10 @@ import org.eclipse.jgit.api.StashCreateCommand;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.TagCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.api.errors.JGitInternalException;
 import org.eclipse.jgit.api.errors.RefAlreadyExistsException;
 import org.eclipse.jgit.diff.DiffEntry;
 import org.eclipse.jgit.diff.DiffFormatter;
-import org.eclipse.jgit.errors.NoWorkTreeException;
 import org.eclipse.jgit.lib.BranchTrackingStatus;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
@@ -125,6 +125,8 @@ public class FilesActivity extends UpdatableActivity {
     private ListView mListFiles;
     private Project mProject;
     private Status mStatus;
+    private FilesTask mFilesTask;
+    private String mFileQuery = "";
     private boolean committing;
     private boolean updatingWorkTree;
 
@@ -276,7 +278,9 @@ public class FilesActivity extends UpdatableActivity {
                 for (int i = 0; i < FilesActivity.this.mListFiles.getCheckedItemCount(); i++) {
                     GitFile selected = (GitFile) mListFiles.getItemAtPosition((int) mListFiles.getCheckedItemIds()[i]);
                     states.addAll(selected.getStates());
-                    if (selected.hasState(GitFile.COMMITED) && !selected.isDirectory()) canRelease = true;
+                    LfsState lfs = selected.getLfsState();
+                    if (selected.hasState(GitFile.COMMITED)
+                            && (lfs == LfsState.LOCAL_CONTENT || lfs == LfsState.CACHED_POINTER)) canRelease = true;
                 }
                 menu2.findItem(R.id.action_release_lfs).setVisible(canRelease);
                 if (GitFile.isStageable(states)) {
@@ -347,6 +351,8 @@ public class FilesActivity extends UpdatableActivity {
             datasource.open();
             this.mProject = datasource.getProject(id);
             datasource.close();
+            this.mStatus = null;
+            if (mListFiles != null && mListFiles.getAdapter() != null) mListFiles.setAdapter(null);
             getSupportActionBar().setTitle(this.mProject.getName());
             this.mCurrentFolder = new File(this.mProject.getLocalPath());
             if (previousFolder != null) {
@@ -661,16 +667,21 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void refreshFiles(boolean useCache) {
-        if (!useCache || this.mStatus == null) {
-            refreshStatus();
-            return;
-        }
-        this.mListFiles.setChoiceMode(0);
-        this.mListFiles.setChoiceMode(3);
-        if (this.mListFiles.getAdapter() == null) {
-            this.mListFiles.setAdapter((ListAdapter) new GitFileAdapter(this, getFiles(this.mCurrentFolder)));
+        if (mProject == null || mListFiles == null || isFinishing()) return;
+        // Do not lose a requested status refresh if a new search or folder replaces its task.
+        Status cached = useCache && (mFilesTask == null || mFilesTask.cachedStatus != null) ? mStatus : null;
+        if (mFilesTask != null) mFilesTask.cancel(false);
+        mFilesTask = new FilesTask(mProject, mCurrentFolder, mFileQuery, cached);
+        mFilesTask.execute();
+    }
+
+    private void displayFiles(List<GitFile> files) {
+        mListFiles.setChoiceMode(AbsListView.CHOICE_MODE_NONE);
+        mListFiles.setChoiceMode(AbsListView.CHOICE_MODE_MULTIPLE_MODAL);
+        if (mListFiles.getAdapter() == null) {
+            mListFiles.setAdapter(new GitFileAdapter(this, files));
         } else {
-            ((GitFileAdapter) this.mListFiles.getAdapter()).refill(getFiles(this.mCurrentFolder));
+            ((GitFileAdapter) mListFiles.getAdapter()).refill(files);
         }
         File parentFolder = getParentFolder();
         if (parentFolder == null) {
@@ -679,197 +690,152 @@ public class FilesActivity extends UpdatableActivity {
             findViewById(R.id.parent_folder).setVisibility(View.VISIBLE);
             ((TextView) findViewById(R.id.parent_name)).setText(parentFolder.getName().equals("") ? "/" : parentFolder.getName());
         }
-        try {
-            Repository repository = getRepository(this.mProject);
-            BranchTrackingStatus trackingStatus = BranchTrackingStatus.of(repository, repository.getBranch());
-            if (trackingStatus != null) {
-                this.mCountAhead = trackingStatus.getAheadCount();
-                this.mCountBehind = trackingStatus.getBehindCount();
-            } else {
-                this.mCountAhead = 0;
-                this.mCountBehind = 0;
-            }
-        } catch (Exception e) {
-            Log.e("PocketGit", "", e);
+        Toolbar toolbar = findViewById(R.id.action_bar);
+        if (toolbar.hasExpandedActionView()) {
+            updateFileMenu(toolbar.getMenu());
+        } else {
+            invalidateOptionsMenu();
         }
-        invalidateOptionsMenu();
     }
 
-    private void refreshStatus() {
-        new AsyncTask<Void, Void, Boolean>() {
-            boolean patternError = false;
-
-            @Override
-            protected void onPreExecute() {
-                try {
-                    FilesActivity.this.findViewById(R.id.progress).setVisibility(View.VISIBLE);
-                } catch (Exception e) {
-                }
-            }
-
-            @Override
-            protected Boolean doInBackground(Void... params) {
-                try {
-                    Repository repository = getRepository(FilesActivity.this.mProject);
-                    Git git = new Git(repository);
-                    FilesActivity.this.mStatus = git.status().call();
-                    repository.close();
-                    return true;
-                } catch (PatternSyntaxException e) {
-                    this.patternError = true;
-                    return false;
-                } catch (Exception e2) {
-                    Log.e("PocketGit", "", e2);
-                    return false;
-                }
-            }
-
-            @Override
-            protected void onPostExecute(Boolean result) {
-                try {
-                    FilesActivity.this.findViewById(R.id.progress).setVisibility(View.GONE);
-                } catch (Exception e) {
-                }
-                if (result.booleanValue()) {
-                    FilesActivity.this.refreshFiles(true);
-                    return;
-                }
-                View.OnClickListener retryAction = new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        FilesActivity.this.refreshStatus();
-                    }
-                };
-                if (this.patternError) {
-                    FilesActivity.this.showSnackBar(FilesActivity.this.findViewById(R.id.list_files), getString(R.string.error_parse_gitignore), -1, getString(R.string.button_retry), retryAction);
-                } else {
-                    FilesActivity.this.showSnackBar(FilesActivity.this.findViewById(R.id.list_files), getString(R.string.error_status), -1, getString(R.string.button_retry), retryAction);
-                }
-            }
-        }.execute(new Void[0]);
+    @Override
+    protected void onDestroy() {
+        if (mFilesTask != null) mFilesTask.cancel(false);
+        super.onDestroy();
     }
 
-    private List<GitFile> getFiles(File folder) {
-        List<GitFile> folders = new ArrayList<>();
-        try {
-            File gitFile = new File(this.mProject.getLocalPath() + "/.git");
-            File[] files = folder.listFiles();
+    private record LoadedFiles(Status status, List<GitFile> files, BranchTrackingStatus tracking) {}
+
+    private final class FilesTask extends AsyncTask<Void, Void, LoadedFiles> {
+        private final Project project;
+        private final File folder;
+        private final String query;
+        private final org.eclipse.jgit.api.Status cachedStatus;
+        private boolean patternError;
+
+        FilesTask(Project project, File folder, String query, org.eclipse.jgit.api.Status cachedStatus) {
+            this.project = project;
+            this.folder = folder;
+            this.query = query;
+            this.cachedStatus = cachedStatus;
+        }
+
+        @Override
+        protected void onPreExecute() {
+            findViewById(R.id.progress).setVisibility(View.VISIBLE);
+        }
+
+        @Override
+        protected LoadedFiles doInBackground(Void... params) {
+            try (Repository repository = getRepository(project)) {
+                org.eclipse.jgit.api.Status status = cachedStatus != null ? cachedStatus : Git.wrap(repository).status().call();
+                if (isCancelled()) return null;
+                List<GitFile> files = getFiles(status);
+                if (isCancelled()) return null;
+                try {
+                    GitLfs.markFileStates(repository, files);
+                } catch (IOException | JGitInternalException e) {
+                    Log.e("PocketGit", "Could not read LFS file states", e);
+                }
+                if (isCancelled()) return null;
+                BranchTrackingStatus tracking = null;
+                try {
+                    tracking = BranchTrackingStatus.of(repository, repository.getBranch());
+                } catch (IOException e) {
+                    Log.e("PocketGit", "", e);
+                }
+                return new LoadedFiles(status, files, tracking);
+            } catch (PatternSyntaxException e) {
+                patternError = true;
+            } catch (Exception e) {
+                Log.e("PocketGit", "", e);
+            }
+            return null;
+        }
+
+        private List<GitFile> getFiles(org.eclipse.jgit.api.Status status) {
+            List<GitFile> result = new ArrayList<>();
+            File root = new File(project.getLocalPath());
+            Path workTree = root.toPath().toAbsolutePath().normalize();
+            File gitDir = new File(root, ".git");
+            File[] files = query.trim().isEmpty() ? folder.listFiles() : FileUtils.searchFiles(folder, query, gitDir);
             if (files != null) {
                 for (File file : files) {
-                    if (!file.equals(gitFile)) {
-                        Set<String> states = calculateFileStates(file);
-                        if (states.size() == 0) {
-                            states.add("commited");
-                        }
-                        folders.add(new GitFile(file, states));
-                    }
+                    if (isCancelled()) return result;
+                    if (file.equals(gitDir)) continue;
+                    String path = workTree.relativize(file.toPath().toAbsolutePath().normalize()).toString();
+                    Set<String> states = calculateFileStates(file, path, status);
+                    if (states.isEmpty()) states.add(GitFile.COMMITED);
+                    result.add(new GitFile(file, states));
                 }
             }
-            HashSet<String> missingSet = new HashSet<>();
-            missingSet.add("missing");
-            for (String missing : this.mStatus.getMissing()) {
-                if (new File(this.mProject.getLocalPath(), missing).getParentFile().equals(this.mCurrentFolder)) {
-                    folders.add(new GitFile(new File(this.mProject.getLocalPath(), missing), missingSet));
+            for (String missing : status.getMissing()) {
+                if (isCancelled()) return result;
+                File file = new File(root, missing);
+                if (folder.equals(file.getParentFile())) {
+                    result.add(new GitFile(file, GitFile.MISSING));
                 }
             }
-            Comparator<GitFile> comparator = FileComparator.getPreferedComparator(this);
-            Collections.sort(folders, comparator);
-        } catch (IOException | NoWorkTreeException e) {
-            Log.e("Pocket Git", "", e);
+            result.sort(FileComparator.getPreferedComparator(FilesActivity.this));
+            return result;
         }
-        return folders;
+
+        @Override
+        protected void onPostExecute(LoadedFiles result) {
+            if (mFilesTask != this || !isCurrentProject(project)) return;
+            mFilesTask = null;
+            if (!updatingWorkTree) findViewById(R.id.progress).setVisibility(View.GONE);
+            if (result == null) {
+                int message = patternError ? R.string.error_parse_gitignore : R.string.error_status;
+                showSnackBar(mListFiles, getString(message), -1, getString(R.string.button_retry),
+                        v -> refreshFiles(false));
+                return;
+            }
+            mStatus = result.status();
+            BranchTrackingStatus tracking = result.tracking();
+            mCountAhead = tracking == null ? 0 : tracking.getAheadCount();
+            mCountBehind = tracking == null ? 0 : tracking.getBehindCount();
+            displayFiles(result.files());
+        }
     }
 
     @NonNull
-    private Set<String> calculateFileStates(File file) throws IOException {
+    private static Set<String> calculateFileStates(File file, String path, Status status) {
         Set<String> states = new HashSet<>();
+        if (containsParent(status.getIgnoredNotInIndex(), path)) states.add(GitFile.IGNORED);
         if (!FS.DETECTED.isDirectory(file)) {
-            if (contains(this.mStatus.getAdded(), file)) {
-                states.add("added");
+            if (status.getAdded().contains(path)) states.add(GitFile.ADDED);
+            if (status.getModified().contains(path)) states.add(GitFile.MODIFIED);
+            if (status.getChanged().contains(path)) states.add(GitFile.CHANGED);
+            if (status.getRemoved().contains(path)) states.add(GitFile.REMOVED);
+            if (status.getConflicting().contains(path)) states.add(GitFile.CONFLICTING);
+            if (status.getUntracked().contains(path)) {
+                states.add(GitFile.UNTRACKED);
+                if (!status.getRemoved().contains(path)) states.add(GitFile.UNTRACKED_NOT_REMOVED);
             }
-            if (contains(this.mStatus.getModified(), file)) {
-                states.add("modified");
-            }
-            if (contains(this.mStatus.getChanged(), file)) {
-                states.add("changed");
-            }
-            if (contains(this.mStatus.getRemoved(), file)) {
-                states.add("removed");
-            }
-            if (contains(this.mStatus.getConflicting(), file)) {
-                states.add("conflicting");
-            }
-            if (contains(this.mStatus.getIgnoredNotInIndex(), file)) {
-                states.add("ignored");
-            }
-            if (containsParent(this.mStatus.getIgnoredNotInIndex(), file)) {
-                states.add("ignored");
-            }
-            if (contains(this.mStatus.getUntracked(), file)) {
-                states.add("untracked");
-            }
-            if (contains(this.mStatus.getUntracked(), file) && !contains(this.mStatus.getRemoved(), file)) {
-                states.add("untracked not removed");
-            }
-            if (contains(this.mStatus.getUncommittedChanges(), file)) {
-                states.add("uncommited");
-            }
+            if (status.getUncommittedChanges().contains(path)) states.add(GitFile.UNCOMMITED);
         } else {
-            if (containsChild(this.mStatus.getAdded(), file)) {
-                states.add("changed");
-            }
-            if (containsChild(this.mStatus.getModified(), file)) {
-                states.add("modified");
-            }
-            if (containsChild(this.mStatus.getChanged(), file)) {
-                states.add("changed");
-            }
-            if (containsChild(this.mStatus.getRemoved(), file)) {
-                states.add("changed");
-            }
-            if (containsChild(this.mStatus.getConflicting(), file)) {
-                states.add("conflicting");
-            }
-            if (containsParent(this.mStatus.getIgnoredNotInIndex(), file)) {
-                states.add("ignored");
-            }
-            if (containsChild(this.mStatus.getUntracked(), file)) {
-                states.add("untracked");
-            }
-            if (containsChild(this.mStatus.getUncommittedChanges(), file)) {
-                states.add("uncommited");
-            }
+            if (containsChild(status.getAdded(), path) || containsChild(status.getChanged(), path)
+                    || containsChild(status.getRemoved(), path)) states.add(GitFile.CHANGED);
+            if (containsChild(status.getModified(), path)) states.add(GitFile.MODIFIED);
+            if (containsChild(status.getConflicting(), path)) states.add(GitFile.CONFLICTING);
+            if (containsChild(status.getUntracked(), path)) states.add(GitFile.UNTRACKED);
+            if (containsChild(status.getUncommittedChanges(), path)) states.add(GitFile.UNCOMMITED);
         }
         return states;
     }
 
-    private boolean containsChild(Set<String> files, File file) throws IOException {
-        String dName = file.getAbsolutePath() + "/";
+    private static boolean containsChild(Set<String> files, String path) {
+        String prefix = path + "/";
         for (String name : files) {
-            File f = new File(this.mProject.getLocalPath(), name);
-            if (f.getAbsolutePath().startsWith(dName)) {
-                return true;
-            }
+            if (name.startsWith(prefix)) return true;
         }
         return false;
     }
 
-    private boolean containsParent(Set<String> files, File file) throws IOException {
+    private static boolean containsParent(Set<String> files, String path) {
         for (String name : files) {
-            File f = new File(this.mProject.getLocalPath(), name);
-            if (file.toPath().startsWith(f.toPath())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean contains(Set<String> files, File file) {
-        for (String name : files) {
-            File f = new File(this.mProject.getLocalPath(), name);
-            if (f.equals(file)) {
-                return true;
-            }
+            if (path.equals(name) || path.startsWith(name + "/")) return true;
         }
         return false;
     }
@@ -1595,7 +1561,9 @@ public class FilesActivity extends UpdatableActivity {
             Runnable deliver = finish;
             runOnUiThread(() -> {
                 updatingWorkTree = false;
-                if (!isFinishing() && !isDestroyed()) findViewById(R.id.progress).setVisibility(View.GONE);
+                if (mFilesTask == null && !isFinishing() && !isDestroyed()) {
+                    findViewById(R.id.progress).setVisibility(View.GONE);
+                }
                 if (!isCurrentProject(project)) return;
                 deliver.run();
                 if (refresh) refreshFiles(false);
@@ -1880,40 +1848,20 @@ public class FilesActivity extends UpdatableActivity {
         FontUtils.setRobotoFont(this, search);
         search.setSearchableInfo(manager.getSearchableInfo(getComponentName()));
         search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-            boolean isShowingSearch = false;
-            public AsyncTask<String, Void, List<GitFile>> mTask;
-
             @Override
             public boolean onQueryTextSubmit(String query) {
-                performSearch(query);
+                mFileQuery = query;
+                refreshFiles(true);
                 return true;
             }
 
             @Override
             public boolean onQueryTextChange(String query) {
-                performSearch(query);
-                return true;
-            }
-
-            private void performSearch(String query) {
-                if (FilesActivity.this.mListFiles.getAdapter() != null) {
-                    if (this.mTask != null) {
-                        this.mTask.cancel(true);
-                    }
-                    FilesActivity.this.findViewById(R.id.progress).setVisibility(View.GONE);
-                    if (query.trim().equals("") && this.isShowingSearch) {
-                        this.isShowingSearch = false;
-                        ((GitFileAdapter) FilesActivity.this.mListFiles.getAdapter()).refill(new LinkedList<>());
-                        FilesActivity.this.refreshFiles(true);
-                    }
-                    if (!query.trim().equals("")) {
-                        if (!this.isShowingSearch) {
-                            ((GitFileAdapter) FilesActivity.this.mListFiles.getAdapter()).refill(new LinkedList<>());
-                        }
-                        this.isShowingSearch = true;
-                        this.mTask = new SearchTask(FilesActivity.this.mCurrentFolder).execute(query);
-                    }
+                if (!mFileQuery.equals(query)) {
+                    mFileQuery = query;
+                    refreshFiles(true);
                 }
+                return true;
             }
         });
         return super.onCreateOptionsMenu(menu);
@@ -2018,6 +1966,11 @@ public class FilesActivity extends UpdatableActivity {
 
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
+        updateFileMenu(menu);
+        return super.onPrepareOptionsMenu(menu);
+    }
+
+    private void updateFileMenu(Menu menu) {
         if (this.mStatus != null) {
             if (!this.mStatus.getAdded().isEmpty() || !this.mStatus.getChanged().isEmpty() || !this.mStatus.getRemoved().isEmpty()) {
                 if (this.mCommitFAB.getVisibility() == View.GONE) {
@@ -2038,7 +1991,6 @@ public class FilesActivity extends UpdatableActivity {
         }
         menu.findItem(R.id.action_push).setTitle(getString(R.string.action_push) + (this.mCountAhead > 0 ? " (" + this.mCountAhead + ")" : ""));
         menu.findItem(R.id.action_pull).setTitle(getString(R.string.action_pull) + (this.mCountBehind > 0 ? " (" + this.mCountBehind + ")" : ""));
-        return super.onPrepareOptionsMenu(menu);
     }
 
     @Override
@@ -2053,60 +2005,6 @@ public class FilesActivity extends UpdatableActivity {
         }
         if (intent.getStringExtra("type").equals("FECTH_COMPLETED")) {
             refreshFiles(true);
-        }
-    }
-
-    class SearchTask extends AsyncTask<String, Void, List<GitFile>> {
-        private final File mFolder;
-
-        public SearchTask(File folder) {
-            this.mFolder = folder;
-        }
-
-        @Override
-        protected void onPreExecute() {
-            FilesActivity.this.findViewById(R.id.progress).setVisibility(View.VISIBLE);
-        }
-
-        @Override
-        protected List<GitFile> doInBackground(String... params) {
-            List<GitFile> result = new ArrayList<>();
-            try {
-                File gitFile = new File(mProject.getLocalPath() + "/.git");
-                File[] files = FileUtils.searchFiles(mFolder, params[0], gitFile);
-                if (isCancelled()) return result;
-
-                if (files != null) {
-                    for (File file : files) {
-                        if (isCancelled()) return result;
-                        Set<String> states = calculateFileStates(file);
-                        if (states.size() == 0) states.add("commited");
-                        result.add(new GitFile(file, states));
-                    }
-                }
-
-                HashSet<String> missingSet = new HashSet<>();
-                missingSet.add("missing");
-                for (String missing : mStatus.getMissing()) {
-                    if (isCancelled()) return result;
-                    File file = new File(mProject.getLocalPath(), missing);
-                    if (file.getParentFile().equals(mCurrentFolder)) {
-                        result.add(new GitFile(new File(mProject.getLocalPath(), missing), missingSet));
-                    }
-                }
-                if (!isCancelled()) {
-                    Collections.sort(result, FileComparator.getPreferedComparator(FilesActivity.this));
-                }
-            } catch (IOException | NoWorkTreeException e) {
-                Log.e("Pocket Git", "", e);
-            }
-            return result;
-        }
-
-        @Override
-        protected void onPostExecute(List<GitFile> result) {
-            FilesActivity.this.findViewById(R.id.progress).setVisibility(View.GONE);
-            ((GitFileAdapter) FilesActivity.this.mListFiles.getAdapter()).refill(result);
         }
     }
 }

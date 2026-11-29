@@ -17,8 +17,14 @@ public class GitFile {
     public static final String UNCOMMITED = "uncommited";
     public static final String UNTRACKED = "untracked";
     public static final String UNTRACKED_NOT_REMOVED = "untracked not removed";
+
+    public enum LfsState {
+        NONE, LOCAL_CONTENT, CACHED_POINTER, REMOTE_POINTER, UNMATCHED_POINTER
+    }
+
     private File mFile;
     private Set<String> mStates;
+    private LfsState mLfsState = LfsState.NONE;
 
     public GitFile(File file, Set<String> states) {
         this.mFile = file;
@@ -45,6 +51,14 @@ public class GitFile {
 
     public Set<String> getStates() {
         return this.mStates;
+    }
+
+    public LfsState getLfsState() {
+        return mLfsState;
+    }
+
+    public void setLfsState(LfsState state) {
+        mLfsState = state;
     }
 
     public boolean hasState(String state) {

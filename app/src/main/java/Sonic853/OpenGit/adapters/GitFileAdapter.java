@@ -9,6 +9,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.GitFile.LfsState;
 import com.Sonic853.OpenGit.utils.FontUtils;
 import java.util.List;
 
@@ -26,11 +27,7 @@ public class GitFileAdapter extends ArrayAdapter<GitFile> {
         GitFile file = getItem(position);
         TextView folderName = (TextView) convertView.findViewById(R.id.file_name);
         folderName.setText(file.getName());
-        if (file.isDirectory()) {
-            ((ImageView) convertView.findViewById(R.id.file_icon)).setImageResource(R.drawable.ic_folder);
-        } else {
-            ((ImageView) convertView.findViewById(R.id.file_icon)).setImageResource(R.drawable.ic_file);
-        }
+        bindFileIcon(convertView, file);
         ImageView state = (ImageView) convertView.findViewById(R.id.file_state);
         state.setImageResource(R.drawable.ic_commited);
         if (file.hasState("untracked")) {
@@ -64,6 +61,29 @@ public class GitFileAdapter extends ArrayAdapter<GitFile> {
             state.setImageResource(R.drawable.ic_missing);
         }
         return convertView;
+    }
+
+    private void bindFileIcon(View row, GitFile file) {
+        ImageView icon = row.findViewById(R.id.file_icon);
+        ImageView badge = row.findViewById(R.id.file_lfs_state);
+        LfsState lfs = file.getLfsState();
+        icon.setImageResource(lfs != LfsState.NONE ? R.drawable.ic_file_lfs
+                : file.isDirectory() ? R.drawable.ic_folder : R.drawable.ic_file);
+        int symbol = switch (lfs) {
+            case LOCAL_CONTENT -> R.drawable.ic_lfs_local;
+            case CACHED_POINTER -> R.drawable.ic_lfs_cached;
+            case REMOTE_POINTER -> R.drawable.ic_lfs_download;
+            default -> 0;
+        };
+        int description = switch (lfs) {
+            case LOCAL_CONTENT -> R.string.lfs_state_local;
+            case CACHED_POINTER -> R.string.lfs_state_cached;
+            case REMOTE_POINTER -> R.string.lfs_state_download;
+            case UNMATCHED_POINTER -> R.string.lfs_state_unmatched;
+            case NONE -> 0;
+        };
+        badge.setImageResource(symbol);
+        icon.setContentDescription(description == 0 ? null : getContext().getString(description));
     }
 
     @Override
