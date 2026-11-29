@@ -8,7 +8,6 @@ import android.database.sqlite.SQLiteDatabase;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
 import com.Sonic853.OpenGit.data.Project;
-import com.Sonic853.OpenGit.data.Project.LfsSettings;
 import com.Sonic853.OpenGit.utils.CredentialCipher;
 import com.Sonic853.OpenGit.utils.CredentialStorage;
 import com.Sonic853.OpenGit.utils.GpgKey;
@@ -182,10 +181,9 @@ public class ProjectsDataSource implements AutoCloseable {
         long baseId = Math.max(Project.DEFAULT, selection);
         if (!profiles.containsKey(baseId)) profiles.put(baseId, getCredential(baseId));
         LocalCredential overrides = fields(row);
-        LfsSettings lfs = new LfsSettings(row.getInt(row.getColumnIndexOrThrow("lfs_on_demand")) != 0,
-                row.getInt(row.getColumnIndexOrThrow("lfs_confirm_mib")));
+        boolean lfsOnDemand = row.getInt(row.getColumnIndexOrThrow("lfs_on_demand")) != 0;
         return new Project(row.getInt(row.getColumnIndexOrThrow("id")), text(row, "name"), text(row, "url"),
-                text(row, "local_path"), text(row, "state"), selection, overrides, profiles.get(baseId), lfs);
+                text(row, "local_path"), text(row, "state"), selection, overrides, profiles.get(baseId), lfsOnDemand);
     }
 
     public List<Project> getAllProjects() {
@@ -211,7 +209,7 @@ public class ProjectsDataSource implements AutoCloseable {
     }
 
     public long saveProject(String id, String name, String url, String path, long selection, LocalCredential overrides,
-            LfsSettings lfs) {
+            Boolean lfsOnDemand) {
         LocalCredential fields = selection == Project.INDIVIDUAL ? overrides : new LocalCredential();
         ContentValues v = values(fields);
         // Older releases still read this flag; the current model uses signing_mode alone.
@@ -220,10 +218,7 @@ public class ProjectsDataSource implements AutoCloseable {
         v.put("url", url);
         v.put("local_path", path);
         v.put("credential_id", selection);
-        if (lfs != null) {
-            v.put("lfs_on_demand", lfs.onDemand());
-            v.put("lfs_confirm_mib", lfs.confirmMiB());
-        }
+        if (lfsOnDemand != null) v.put("lfs_on_demand", lfsOnDemand);
         db.beginTransaction();
         try {
             if (selection > 0 && getCredential(selection) == null) throw new SQLException("凭证已删除，请重新选择");

@@ -15,6 +15,7 @@ import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import com.Sonic853.OpenGit.utils.Appearance;
+import com.Sonic853.OpenGit.utils.LfsDownloadSettings;
 import java.util.List;
 
 public class PreferencesFragment extends PreferenceFragment implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -23,6 +24,15 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
         super.onCreate(savedInstanceState);
         addPreferencesFromResource(R.xml.preferences);
         initSummary(getPreferenceScreen());
+        findPreference(LfsDownloadSettings.THRESHOLD_MB).setOnPreferenceChangeListener((pref, value) -> {
+            try {
+                LfsDownloadSettings.parseThresholdMb((String) value);
+                return true;
+            } catch (NumberFormatException invalid) {
+                Toast.makeText(getActivity(), R.string.error_lfs_download_threshold, Toast.LENGTH_SHORT).show();
+                return false;
+            }
+        });
         findPreference("manage_credentials").setOnPreferenceClickListener(pref -> {
             startActivity(new Intent(getActivity(), CredentialsActivity.class));
             return true;
@@ -100,9 +110,13 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
     }
 
     private void updatePrefSummary(Preference p) {
-        if (p instanceof EditTextPreference) {
-            EditTextPreference editTextPref = (EditTextPreference) p;
-            p.setSummary(editTextPref.getText());
+        if (p instanceof EditTextPreference field) {
+            if (LfsDownloadSettings.THRESHOLD_MB.equals(p.getKey())) {
+                p.setSummary(getString(R.string.pref_lfs_download_threshold_summary,
+                        LfsDownloadSettings.getThresholdMb(getActivity())));
+            } else {
+                p.setSummary(field.getText());
+            }
         } else if (p instanceof ListPreference listPreference) {
             p.setSummary(listPreference.getEntry());
         }

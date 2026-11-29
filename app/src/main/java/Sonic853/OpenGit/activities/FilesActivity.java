@@ -71,6 +71,7 @@ import com.Sonic853.OpenGit.utils.GitLfs;
 import com.Sonic853.OpenGit.utils.GitLfs.PendingFile;
 import com.Sonic853.OpenGit.utils.GitLfs.ReleaseResult;
 import com.Sonic853.OpenGit.utils.GitUtils;
+import com.Sonic853.OpenGit.utils.LfsDownloadSettings;
 import com.Sonic853.OpenGit.widgets.FloatingActionButton;
 import com.afollestad.materialdialogs.MaterialDialog;
 import com.afollestad.materialdialogs.WhichButton;
@@ -1410,7 +1411,7 @@ public class FilesActivity extends UpdatableActivity {
             } else if (pending.cached()) {
                 downloadAndOpen(project, path, pending, null);
             } else {
-                boolean confirm = project.getLfsSettings().needsConfirmation(pending.size());
+                boolean confirm = LfsDownloadSettings.needsConfirmation(this, pending.size());
                 String message = confirm ? getString(R.string.lfs_download_open_confirm, path.getName(),
                         Formatter.formatFileSize(this, pending.size())) : null;
                 chooseLfsRemote(pending.remotes(), R.string.lfs_download_open_title, R.string.button_download_open,

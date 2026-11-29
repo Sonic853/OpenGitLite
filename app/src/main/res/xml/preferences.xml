@@ -6,6 +6,13 @@
             android:dialogTitle="@string/default_credential" android:persistent="false" />
         <Preference android:title="@string/manage_credentials" android:key="manage_credentials" />
     </PreferenceCategory>
+    <PreferenceCategory android:title="@string/pref_git_lfs">
+        <EditTextPreference android:title="@string/pref_lfs_download_threshold"
+            android:key="pref_lfs_download_threshold_mb" android:dialogTitle="@string/pref_lfs_download_threshold"
+            android:defaultValue="@string/default_lfs_download_threshold_mb" android:inputType="number"
+            android:singleLine="true" android:positiveButtonText="@string/button_ok"
+            android:negativeButtonText="@string/button_cancel" />
+    </PreferenceCategory>
     <PreferenceCategory android:title="@string/pref_appearance">
         <ListPreference android:title="@string/pref_night_mode" android:dialogTitle="@string/pref_night_mode" android:key="pref_night_mode"
             android:entries="@array/appearance_modes" android:entryValues="@array/appearance_mode_values" android:defaultValue="light"

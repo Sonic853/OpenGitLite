@@ -232,7 +232,7 @@ public final class GitLfs extends LfsFactory {
         if (context == null) context = CLONING.get();
         try {
             File file = LfsTransfer.cachedFile(repository, pointer);
-            if (file == null && context != null && !context.project.getLfsSettings().onDemand()) {
+            if (file == null && context != null && !context.project.isLfsOnDemand()) {
                 if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException("Git LFS 文件待下载");
                 file = context.transfer(repository).download(pointer);
             }

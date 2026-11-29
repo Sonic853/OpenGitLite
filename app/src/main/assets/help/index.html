@@ -61,7 +61,8 @@
         可通过<strong>文件… → 下载 LFS 文件</strong>补齐。这个操作只替换与暂存区对应且未修改的指针。
         对象通过 Git LFS 的 HTTP(S) 接口传输；SSH 仓库可用 <span class="git">git-lfs-authenticate</span> 获取授权。</p>
     <p>在<strong>仓库设置</strong>中开启<strong>按需下载 Git LFS 文件</strong>后，检出时会使用已有的本地缓存，其余文件暂时保留指针。
-        点按指针文件时只下载该文件；未缓存且超过确认阈值（默认 50 MiB）的文件会先显示大小，请你确认。</p>
+        点按指针文件时只下载该文件。<strong>设置 → Git LFS → LFS 文件自动下载阈值（MB）</strong>对所有仓库生效，
+        默认 50 MB（1 MB 按 1,048,576 字节换算）。打开未缓存且超过阈值的文件时，会先显示大小并询问是否下载。</p>
 
     <h3 id="github">从 GitHub 或 Bitbucket 导入</h3>
     <p>用浏览器打开 GitHub 或 Bitbucket 的仓库主页，使用浏览器的分享功能将链接发送给 OpenGitLite。

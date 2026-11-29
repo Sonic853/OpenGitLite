@@ -179,12 +179,11 @@
     <string name="error_path_required">请选择本地文件夹</string>
     <string name="error_path_not_directory">本地路径必须是文件夹</string>
     <string name="lfs_on_demand">按需下载 Git LFS 文件</string>
-    <string name="lfs_confirm_mib">打开 LFS 文件的下载确认阈值（MiB）</string>
     <string name="lfs_state_local">LFS：正文在本地</string>
     <string name="lfs_state_cached">LFS：仅指针，有缓存，可离线恢复</string>
     <string name="lfs_state_download">LFS：仅指针，待下载</string>
     <string name="lfs_state_unmatched">LFS：仅指针，与暂存区不一致</string>
-    <string name="error_lfs_confirm_mib">请输入非负整数</string>
+    <string name="error_lfs_download_threshold">请输入非负整数</string>
     <string name="error_key_required">请选择私钥文件</string>
     <string name="error_key_not_found">找不到私钥文件</string>
     <string name="error_key_not_file">所选路径是文件夹，请选择私钥文件</string>
@@ -286,6 +285,10 @@
     <string name="enter_git_login">输入 Git 登录信息</string>
     <string name="save_git_login">保存到当前凭证</string>
     <string name="pref_appearance">外观</string>
+    <string name="pref_git_lfs" translatable="false">Git LFS</string>
+    <string name="pref_lfs_download_threshold">LFS 文件自动下载阈值（MB）</string>
+    <string name="pref_lfs_download_threshold_summary">%1$d MB。打开超过此大小的未缓存文件时先询问。</string>
+    <string name="default_lfs_download_threshold_mb" translatable="false">50</string>
     <string name="pref_use_roboto">使用 Roboto 字体</string>
     <string name="pref_show_gravatar">显示 Gravatar 头像</string>
     <string name="pref_paths">路径设置</string>

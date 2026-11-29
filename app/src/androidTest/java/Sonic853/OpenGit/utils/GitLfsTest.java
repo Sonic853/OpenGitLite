@@ -1,11 +1,16 @@
 package com.Sonic853.OpenGit.utils;
 
+import android.app.AlertDialog;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.graphics.drawable.BitmapDrawable;
 import android.os.SystemClock;
+import android.preference.EditTextPreference;
+import android.preference.PreferenceManager;
 import android.text.format.Formatter;
 import android.view.MenuItem;
 import android.view.View;
@@ -19,10 +24,11 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.platform.view.inspector.WindowInspectorCompat;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.activities.FilesActivity;
+import com.Sonic853.OpenGit.activities.PreferencesActivity;
+import com.Sonic853.OpenGit.activities.PreferencesFragment;
 import com.Sonic853.OpenGit.data.GitFile;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.data.Project;
-import com.Sonic853.OpenGit.data.Project.LfsSettings;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -161,11 +167,8 @@ public class GitLfsTest {
     @Test public void onDemandDefersCloneAndPullAndDownloadsOnlyTheRequestedFile() throws Exception {
         byte[] first = payload(32785, 124);
         byte[] next = payload(16389, 125);
-        LfsSettings mode = new LfsSettings(true, 1);
-        assertFalse(mode.needsConfirmation(1024L * 1024));
-        assertTrue(mode.needsConfirmation(1024L * 1024 + 1));
         try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, first)) {
-            Project work = checkout("on-demand", origin, mode);
+            Project work = checkout("on-demand", origin, true);
             File asset = file(work, ASSET);
             File other = file(work, "editable.bin");
             assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
@@ -284,11 +287,17 @@ public class GitLfsTest {
     @Test public void fileListShowsLfsStatesThroughDownloadAndRelease() throws Exception {
         byte[] data = payload(32801, 131);
         LfsPointer pointer = pointer(data);
-        LfsSettings mode = new LfsSettings(true, 0);
         Context app = instrumentation.getTargetContext();
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
+        String previousThreshold = prefs.getString(LfsDownloadSettings.THRESHOLD_MB, null);
         try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, data);
              ProjectsDataSource db = new ProjectsDataSource(app).open()) {
-            Project work = checkout("file-list", origin, mode);
+            prefs.edit().remove(LfsDownloadSettings.THRESHOLD_MB).apply();
+            assertEquals(50, LfsDownloadSettings.getThresholdMb(app));
+            editThresholdInSettings(app, "", 50);
+            editThresholdInSettings(app, "0", 0);
+
+            Project work = checkout("file-list", origin, true);
             assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
             File asset = file(work, ASSET);
             File alias = file(work, "editable.bin");
@@ -297,14 +306,14 @@ public class GitLfsTest {
             Files.write(plainPointer.toPath(), pointerBytes(pointer));
             Files.write(unmatched.toPath(), pointerBytes(pointer));
             int id = (int) db.saveProject(null, work.getName(), work.getUrl(), work.getLocalPath(),
-                    Project.INDIVIDUAL, work.overrides, mode);
+                    Project.INDIVIDUAL, work.overrides, true);
             IntentFilter viewer = new IntentFilter(Intent.ACTION_VIEW);
             viewer.addDataScheme("file");
             viewer.addDataType("*/*");
             Instrumentation.ActivityMonitor opened = instrumentation.addMonitor(viewer, null, true);
             FilesActivity files = null;
             try {
-                assertEquals(mode, db.getProject(Integer.toString(id)).getLfsSettings());
+                assertTrue(db.getProject(Integer.toString(id)).isLfsOnDemand());
                 files = (FilesActivity) instrumentation.startActivitySync(new Intent(app, FilesActivity.class)
                         .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 awaitFileIcon(files, asset, R.string.lfs_state_download);
@@ -351,12 +360,55 @@ public class GitLfsTest {
                 awaitFileIcon(files, asset, R.string.lfs_state_download);
                 assertEquals(1, (int) main(list::getCount));
                 assertArrayEquals(pointerBytes(pointer), Files.readAllBytes(asset.toPath()));
+
+                editThresholdInSettings(app, "1", 1);
+                assertFalse(LfsDownloadSettings.needsConfirmation(app, 1024L * 1024));
+                assertTrue(LfsDownloadSettings.needsConfirmation(app, 1024L * 1024 + 1));
+                tapFile(files, asset);
+                await("File opens without confirmation after changing the app threshold", () -> opened.getHits() == 2);
+                assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
                 lfs.assertHealthy();
             } finally {
                 if (files != null) instrumentation.runOnMainSync(files::finish);
                 instrumentation.removeMonitor(opened);
                 db.deleteProject(id);
             }
+        } finally {
+            prefs.edit().putString(LfsDownloadSettings.THRESHOLD_MB, previousThreshold).apply();
+        }
+    }
+
+    private void editThresholdInSettings(Context app, String input, int expected) throws Exception {
+        PreferencesActivity settings = (PreferencesActivity) instrumentation.startActivitySync(
+                new Intent(app, PreferencesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            EditTextPreference threshold = main(() -> {
+                PreferencesFragment fragment = (PreferencesFragment) settings.getFragmentManager()
+                        .findFragmentById(R.id.fragment_preferences);
+                EditTextPreference preference = (EditTextPreference) fragment.findPreference(LfsDownloadSettings.THRESHOLD_MB);
+                assertEquals("LFS 文件自动下载阈值（MB）", preference.getTitle().toString());
+                return preference;
+            });
+            await("Open the app-wide LFS threshold setting", () -> main(() -> {
+                ListView list = settings.findViewById(android.R.id.list);
+                for (int i = 0; i < list.getCount(); i++) {
+                    if (list.getItemAtPosition(i) == threshold) return list.performItemClick(null, i, list.getItemIdAtPosition(i));
+                }
+                return false;
+            }));
+            main(() -> {
+                AlertDialog dialog = (AlertDialog) threshold.getDialog();
+                assertTrue(dialog.isShowing());
+                threshold.getEditText().setText(input);
+                assertTrue(dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick());
+                return null;
+            });
+            instrumentation.waitForIdleSync();
+            assertEquals(expected, LfsDownloadSettings.getThresholdMb(app));
+            assertEquals(app.getString(R.string.pref_lfs_download_threshold_summary, expected),
+                    main(() -> threshold.getSummary().toString()));
+        } finally {
+            instrumentation.runOnMainSync(settings::finish);
         }
     }
 
@@ -492,16 +544,16 @@ public class GitLfsTest {
     }
 
     private Project checkout(String name, Git origin) throws Exception {
-        return checkout(name, origin, LfsSettings.DEFAULT);
+        return checkout(name, origin, false);
     }
 
-    private Project checkout(String name, Git origin, LfsSettings lfsSettings) throws Exception {
+    private Project checkout(String name, Git origin, boolean lfsOnDemand) throws Exception {
         LocalCredential fields = new LocalCredential();
         fields.authentication = Project.NONE;
         fields.author = "Tester";
         fields.email = "tester@example.invalid";
         return new Project(1, name, origin.getRepository().getDirectory().toURI().toString(),
-                temp.newFolder(name).getPath(), Project.STATE_UNKNOWN, Project.INDIVIDUAL, fields, null, lfsSettings);
+                temp.newFolder(name).getPath(), Project.STATE_UNKNOWN, Project.INDIVIDUAL, fields, null, lfsOnDemand);
     }
 
     private static File file(Project project, String name) { return new File(project.getLocalPath(), name); }
