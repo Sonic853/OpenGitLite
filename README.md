@@ -16,7 +16,7 @@ Git 核心和 SSH 模块从 Maven Central 引入，版本在 [`app/build.gradle`
 
 Windows 本地发布：在仓库根目录的 `local.properties` 中设置 `opengitlite.signingDir` 为签名目录（路径可用 `/`）。目录内使用 `opengit-release.p12` 和当前 Windows 用户的 PowerShell DPAPI 密码文件 `opengit-release.password.dpapi`。运行 `.\gradlew.bat :app:assembleRelease` 即会签名、验签，并生成可安装的 `app/build/outputs/apk/release/OpenGitLite-<版本>.apk`。未配置本地签名目录时，仍生成 `app-release-unsigned.apk`。
 
-Release 默认保留类名和成员名：[R8 规则](app/proguard-rules.pro) 使用 `-dontobfuscate`，同时启用代码缩减、优化和未使用资源裁剪，保留所有语言。菜单的 `case R.id` 依赖固定资源 ID，因此在 AGP 9 上使用独立资源缩减器。R8 仍会内联方法，还原崩溃栈行号和内联调用时，请使用同一次构建的 `app/build/outputs/mapping/release/mapping.txt`。
+Release 默认保留类名和成员名：[R8 规则](app/proguard-rules.pro) 使用 `-dontobfuscate`，同时启用代码缩减、优化和未使用资源裁剪，保留所有语言。[Gradle 配置](gradle.properties) 关闭 AAPT2 的资源路径缩短，保留 APK 内 `res/` 的目录和文件名。菜单的 `case R.id` 依赖固定资源 ID，因此在 AGP 9 上使用独立资源缩减器。R8 仍会内联方法，还原崩溃栈行号和内联调用时，请使用同一次构建的 `app/build/outputs/mapping/release/mapping.txt`。
 
 用同一份源码构建 `2026.11.28` 的未签名 APK：不缩减为 9,470,310 字节，缩减并混淆为 4,020,817 字节，缩减且保留名称为 4,105,095 字节（比混淆版多 82.3 KiB，约 2.1%）。
 
