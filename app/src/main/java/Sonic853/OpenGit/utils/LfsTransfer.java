@@ -53,7 +53,8 @@ final class LfsTransfer {
     private static final int BATCH_SIZE = 100;
     private static final int JSON_LIMIT = 1024 * 1024;
     private static final int SSH_TIMEOUT = 30;
-    private static final MediaType LFS_JSON = MediaType.get(Protocol.CONTENTTYPE_VND_GIT_LFS_JSON);
+    private static final String LFS_MEDIA_TYPE = "application/vnd.git-lfs+json";
+    private static final MediaType LFS_JSON = MediaType.get(LFS_MEDIA_TYPE);
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .followRedirects(false).readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build();
@@ -127,7 +128,7 @@ final class LfsTransfer {
                 if (upload != null) uploadFile(endpoint, item, upload, pointer);
                 if (verify != null) {
                     try (Response ignored = execute(actionRequest(endpoint, item, verify)
-                            .header("Accept", Protocol.CONTENTTYPE_VND_GIT_LFS_JSON)
+                            .header("Accept", LFS_MEDIA_TYPE)
                             .post(RequestBody.create(objectSpec(pointer).toString(), LFS_JSON)).build(), endpoint)) {
                         // A successful response completes the server's optional verification step.
                     }
@@ -181,7 +182,7 @@ final class LfsTransfer {
                     .put("transfers", new JSONArray().put("basic")).put("hash_algo", "sha256");
             if (ref != null) body.put("ref", new JSONObject().put("name", ref));
             Request request = withHeaders(endpoint.url(), endpoint.headers())
-                    .header("Accept", Protocol.CONTENTTYPE_VND_GIT_LFS_JSON)
+                    .header("Accept", LFS_MEDIA_TYPE)
                     .post(RequestBody.create(body.toString(), LFS_JSON)).build();
             JSONObject result;
             try (Response response = execute(request, endpoint)) {
