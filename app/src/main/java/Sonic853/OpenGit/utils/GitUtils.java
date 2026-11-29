@@ -3,6 +3,8 @@ package com.Sonic853.OpenGit.utils;
 import com.Sonic853.OpenGit.data.GitFile;
 import com.Sonic853.OpenGit.data.Project;
 import com.Sonic853.OpenGit.data.LocalCredential.SigningMode;
+import com.Sonic853.OpenGit.utils.GitLfs.PendingFile;
+import com.Sonic853.OpenGit.utils.GitLfs.ReleaseResult;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -14,8 +16,10 @@ import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.eclipse.jgit.api.AddCommand;
 import org.eclipse.jgit.api.CheckoutCommand;
 import org.eclipse.jgit.api.CloneCommand;
@@ -129,10 +133,43 @@ public class GitUtils {
         }
     }
 
+    public static List<String> lfsDownloadRemotes(Project project) throws IOException {
+        try (Repository repository = getRepository(project)) {
+            return GitLfs.downloadRemotes(repository);
+        }
+    }
+
+    public static PendingFile pendingLfsFile(Project project, File file) throws IOException {
+        if (!GitLfs.mightBePointer(file)) return null;
+        try (Repository repository = getRepository(project)) {
+            return GitLfs.pendingFile(repository, getFilePattern(project, file));
+        }
+    }
+
+    public static void downloadLfsFile(Project project, PendingFile file, String remote) throws IOException {
+        try (Repository repository = getRepository(project)) {
+            GitLfs.downloadFile(repository, file, remote);
+        }
+    }
+
     public static int downloadLfsFiles(Project project, String remote) throws IOException {
         try (Repository repository = getRepository(project)) {
             GitLfs.useRemote(repository, remote);
             return GitLfs.downloadMissingFiles(repository);
+        }
+    }
+
+    public static ReleaseResult releaseLfsFiles(Project project, List<File> files, String cleanupRemote) throws IOException {
+        Set<String> paths = new HashSet<>();
+        for (File file : files) paths.add(getFilePattern(project, file));
+        try (Repository repository = getRepository(project)) {
+            return GitLfs.releaseFiles(repository, paths, cleanupRemote);
+        }
+    }
+
+    public static ReleaseResult releaseAllLfsFiles(Project project, String cleanupRemote) throws IOException {
+        try (Repository repository = getRepository(project)) {
+            return GitLfs.releaseFiles(repository, null, cleanupRemote);
         }
     }
 

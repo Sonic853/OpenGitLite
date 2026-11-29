@@ -14,7 +14,7 @@
     <string name="abc_shareactionprovider_share_with">分享至</string>
     <string name="abc_shareactionprovider_share_with_application">使用 %1$s 分享</string>
     <string name="action_add_project">添加仓库</string>
-    <string name="action_author">仓库凭证</string>
+    <string name="action_author">仓库设置</string>
     <string name="action_blame">逐行追溯</string>
     <string name="action_branches">分支…</string>
     <string name="action_checkout">检出此提交</string>
@@ -43,6 +43,8 @@
     <string name="action_pull">拉取</string>
     <string name="action_push">推送</string>
     <string name="action_refresh_projects">刷新仓库</string>
+    <string name="action_release_lfs">释放为 LFS 指针…</string>
+    <string name="action_release_all_lfs">释放全部 LFS 文件…</string>
     <string name="action_remotes">远程仓库…</string>
     <string name="action_remove_file">移除</string>
     <string name="action_revert">还原</string>
@@ -78,6 +80,8 @@
     <string name="button_create">创建</string>
     <string name="button_delete">删除</string>
     <string name="button_drop">丢弃</string>
+    <string name="button_download">下载</string>
+    <string name="button_download_open">下载并打开</string>
     <string name="button_fetch">抓取</string>
     <string name="button_keep">保留</string>
     <string name="button_merge">合并</string>
@@ -85,6 +89,7 @@
     <string name="button_pull">拉取</string>
     <string name="button_push">推送</string>
     <string name="button_push_tags">推送标签</string>
+    <string name="button_release">释放</string>
     <string name="button_revert">还原</string>
     <string name="return_to_repository_list">返回仓库列表</string>
     <string name="button_save">保存</string>
@@ -173,6 +178,9 @@
     <string name="error_username_required">用户名不能为空</string>
     <string name="error_path_required">请选择本地文件夹</string>
     <string name="error_path_not_directory">本地路径必须是文件夹</string>
+    <string name="lfs_on_demand">按需下载 Git LFS 文件</string>
+    <string name="lfs_confirm_mib">打开 LFS 文件的下载确认阈值（MiB）</string>
+    <string name="error_lfs_confirm_mib">请输入非负整数</string>
     <string name="error_key_required">请选择私钥文件</string>
     <string name="error_key_not_found">找不到私钥文件</string>
     <string name="error_key_not_file">所选路径是文件夹，请选择私钥文件</string>
@@ -285,6 +293,15 @@
     <string name="lfs_download_finished">已下载 %1$d 个 LFS 文件</string>
     <string name="lfs_download_nothing">工作区没有待下载的 LFS 文件</string>
     <string name="lfs_download_failed">无法下载 LFS 文件：%1$s</string>
+    <string name="lfs_download_open_title">下载 LFS 文件并打开</string>
+    <string name="lfs_download_open_confirm">“%1$s”大小为 %2$s。要下载并打开吗？</string>
+    <string name="lfs_release_selected_confirm">将所选的未修改且已提交的 LFS 文件恢复为指针，释放工作区占用。</string>
+    <string name="lfs_release_all_confirm">将当前仓库工作区内所有未修改且已提交的 LFS 文件恢复为指针，含子目录。</string>
+    <string name="lfs_release_clean_cache">同时清理本地对象缓存（仅清理能从远程仓库重新下载的对象）</string>
+    <string name="lfs_release_finished">已将 %1$d 个 LFS 文件恢复为指针</string>
+    <string name="lfs_release_cache_finished">已将 %1$d 个 LFS 文件恢复为指针；清理 %2$d 个缓存对象，保留 %3$d 个未能确认可恢复的缓存对象</string>
+    <string name="lfs_release_nothing">没有可释放的 LFS 文件或缓存</string>
+    <string name="lfs_release_failed">无法释放 LFS 文件：%1$s</string>
     <string name="error_update_worktree">无法更新工作区：%1$s</string>
     <string name="title_sort_files">文件排序</string>
     <string name="sort_name">名称</string>

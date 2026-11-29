@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.format.Formatter;
 import android.util.Log;
 import android.view.ActionMode;
 import android.view.LayoutInflater;
@@ -22,6 +23,7 @@ import android.view.animation.RotateAnimation;
 import android.webkit.MimeTypeMap;
 import android.widget.AbsListView;
 import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -40,6 +42,7 @@ import androidx.appcompat.widget.SwitchCompat;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
+import androidx.lifecycle.Lifecycle;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.adapters.BranchAdapter;
 import com.Sonic853.OpenGit.adapters.BranchArrayAdapter;
@@ -63,6 +66,8 @@ import com.Sonic853.OpenGit.utils.CredentialStorage;
 import com.Sonic853.OpenGit.utils.FileComparator;
 import com.Sonic853.OpenGit.utils.FileUtils;
 import com.Sonic853.OpenGit.utils.FontUtils;
+import com.Sonic853.OpenGit.utils.GitLfs.PendingFile;
+import com.Sonic853.OpenGit.utils.GitLfs.ReleaseResult;
 import com.Sonic853.OpenGit.utils.GitUtils;
 import com.Sonic853.OpenGit.widgets.FloatingActionButton;
 import com.afollestad.materialdialogs.MaterialDialog;
@@ -81,6 +86,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import java.util.regex.PatternSyntaxException;
 import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.DeleteBranchCommand;
@@ -150,15 +156,7 @@ public class FilesActivity extends UpdatableActivity {
                     FilesActivity.this.mCurrentFolder = file.getFile();
                     FilesActivity.this.refreshFiles(true);
                 } else if (!file.hasState("missing")) {
-                    try {
-                        Intent intent = new Intent("android.intent.action.VIEW");
-                        Uri uri = Uri.fromFile(file.getFile());
-                        intent.setDataAndType(uri, FilesActivity.getMimeType(uri.toString()));
-                        FilesActivity.this.startActivity(intent);
-                    } catch (Exception e) {
-                        Toast.makeText(FilesActivity.this, R.string.error_open_file, Toast.LENGTH_SHORT).show();
-                        Log.e("PocketGit", "Failed to open file", e);
-                    }
+                    openWorkTreeFile(file.getFile());
                 }
             }
         });
@@ -240,6 +238,10 @@ public class FilesActivity extends UpdatableActivity {
                         FilesActivity.this.actionRevertFiles();
                         mode.finish();
                         break;
+                    case R.id.action_release_lfs:
+                        actionReleaseLfs();
+                        mode.finish();
+                        break;
                     case R.id.action_select_all:
                         FilesActivity.this.actionSelectAll();
                         break;
@@ -270,9 +272,13 @@ public class FilesActivity extends UpdatableActivity {
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
                 Menu menu2 = menu;
                 Set<String> states = new HashSet<>();
+                boolean canRelease = false;
                 for (int i = 0; i < FilesActivity.this.mListFiles.getCheckedItemCount(); i++) {
-                    states.addAll(((GitFile) FilesActivity.this.mListFiles.getItemAtPosition((int) FilesActivity.this.mListFiles.getCheckedItemIds()[i])).getStates());
+                    GitFile selected = (GitFile) mListFiles.getItemAtPosition((int) mListFiles.getCheckedItemIds()[i]);
+                    states.addAll(selected.getStates());
+                    if (selected.hasState(GitFile.COMMITED) && !selected.isDirectory()) canRelease = true;
                 }
+                menu2.findItem(R.id.action_release_lfs).setVisible(canRelease);
                 if (GitFile.isStageable(states)) {
                     menu2.findItem(R.id.action_stage_file).setVisible(true);
                 } else {
@@ -902,6 +908,9 @@ public class FilesActivity extends UpdatableActivity {
             case R.id.action_download_lfs:
                 optionDownloadLfs();
                 return true;
+            case R.id.action_release_all_lfs:
+                optionReleaseLfs(null);
+                return true;
             case R.id.action_fetch:
                 optionFetch();
                 break;
@@ -1426,22 +1435,86 @@ public class FilesActivity extends UpdatableActivity {
                 .show();
     }
 
-    private void optionDownloadLfs() {
-        if (updatingWorkTree) return;
+    private void openWorkTreeFile(File path) {
         Project project = mProject;
-        String remote;
+        runWorkTreeOperation(project, R.string.lfs_download_failed, () -> GitUtils.pendingLfsFile(project, path), pending -> {
+            if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) return;
+            if (pending == null) {
+                openLocalFile(path);
+            } else if (pending.cached()) {
+                downloadAndOpen(project, path, pending, null);
+            } else {
+                boolean confirm = project.getLfsSettings().needsConfirmation(pending.size());
+                String message = confirm ? getString(R.string.lfs_download_open_confirm, path.getName(),
+                        Formatter.formatFileSize(this, pending.size())) : null;
+                chooseLfsRemote(pending.remotes(), R.string.lfs_download_open_title, R.string.button_download_open,
+                        message, remote -> downloadAndOpen(project, path, pending, remote));
+            }
+        }, false);
+    }
+
+    private void openLocalFile(File file) {
         try {
-            remote = GitUtils.lfsDownloadRemote(project);
-        } catch (IOException e) {
-            showMessage(getString(R.string.lfs_download_failed, e.getMessage()), true);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            Uri uri = Uri.fromFile(file);
+            intent.setDataAndType(uri, getMimeType(uri.toString()));
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.error_open_file, Toast.LENGTH_SHORT).show();
+            Log.e("PocketGit", "Failed to open file", e);
+        }
+    }
+
+    private void downloadAndOpen(Project project, File path, PendingFile pending, String remote) {
+        Runnable download = () -> runWorkTreeOperation(project, R.string.lfs_download_failed, () -> {
+            GitUtils.downloadLfsFile(project, pending, remote);
+            return path;
+        }, file -> {
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) openLocalFile(file);
+        }, true);
+        if (remote == null) download.run();
+        else withLfsCredentials(project, remote, download);
+    }
+
+    private void optionDownloadLfs() {
+        Project project = mProject;
+        runWorkTreeOperation(project, R.string.lfs_download_failed, () -> GitUtils.lfsDownloadRemotes(project),
+                remotes -> chooseLfsRemote(remotes, R.string.action_download_lfs, R.string.button_download, null,
+                        remote -> withLfsCredentials(project, remote, () ->
+                                updateWorkTree(project, R.string.lfs_download_failed, () -> {
+                                    int count = GitUtils.downloadLfsFiles(project, remote);
+                                    return count == 0 ? getString(R.string.lfs_download_nothing)
+                                            : getString(R.string.lfs_download_finished, count);
+                                }))), false);
+    }
+
+    private void chooseLfsRemote(List<String> remotes, int title, int button, String message, Consumer<String> ready) {
+        if (remotes.size() == 1 && message == null) {
+            ready.accept(remotes.get(0));
             return;
         }
+        AppDialog dialog = new AppDialog(this).title(title).negativeButton(R.string.button_cancel);
+        if (remotes.size() == 1) {
+            dialog.message(message).positiveButton(button, () -> ready.accept(remotes.get(0))).show();
+            return;
+        }
+        View form = getLayoutInflater().inflate(R.layout.dialog_select_remote, findViewById(android.R.id.content), false);
+        TextView details = form.findViewById(R.id.remote_confirmation);
+        if (message != null) {
+            details.setText(message);
+            details.setVisibility(View.VISIBLE);
+        }
+        Spinner selector = form.findViewById(R.id.spinner_remotes);
+        selector.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, remotes));
+        dialog.customView(form, false)
+                .positiveButton(button, () -> ready.accept((String) selector.getSelectedItem())).show();
+    }
+
+    private void withLfsCredentials(Project project, String remote, Runnable ready) {
+        if (!isCurrentProject(project)) return;
         CredentialStorage.checkRemoteCredentials(this, project, remote, false, new CredentialStorage.CredentialListener() {
             @Override public void credentialsSet() {
-                updateWorkTree(project, R.string.lfs_download_failed, () -> {
-                    int count = GitUtils.downloadLfsFiles(project, remote);
-                    return count == 0 ? getString(R.string.lfs_download_nothing) : getString(R.string.lfs_download_finished, count);
-                });
+                if (isCurrentProject(project)) ready.run();
             }
 
             @Override public void invalidPrivateKey() {
@@ -1450,38 +1523,89 @@ public class FilesActivity extends UpdatableActivity {
         });
     }
 
+    private void actionReleaseLfs() {
+        List<File> files = new ArrayList<>();
+        for (long position : mListFiles.getCheckedItemIds()) {
+            GitFile file = (GitFile) mListFiles.getItemAtPosition((int) position);
+            if (!file.isDirectory()) files.add(file.getFile());
+        }
+        optionReleaseLfs(files);
+    }
+
+    private void optionReleaseLfs(List<File> files) {
+        if (updatingWorkTree || committing) return;
+        Project project = mProject;
+        boolean all = files == null;
+        int title = all ? R.string.action_release_all_lfs : R.string.action_release_lfs;
+        View form = getLayoutInflater().inflate(R.layout.dialog_release_lfs, findViewById(android.R.id.content), false);
+        TextView details = form.findViewById(R.id.lfs_release_message);
+        details.setText(all ? R.string.lfs_release_all_confirm : R.string.lfs_release_selected_confirm);
+        CheckBox cleanCache = form.findViewById(R.id.check_lfs_clean_cache);
+        new AppDialog(this).title(title).customView(form, false)
+                .negativeButton(R.string.button_cancel)
+                .positiveButton(R.string.button_release, () -> {
+                    if (!cleanCache.isChecked()) {
+                        releaseLfs(project, files, null);
+                        return;
+                    }
+                    runWorkTreeOperation(project, R.string.lfs_release_failed, () -> GitUtils.lfsDownloadRemotes(project),
+                            remotes -> chooseLfsRemote(remotes, title, R.string.button_release, null,
+                                    remote -> withLfsCredentials(project, remote, () -> releaseLfs(project, files, remote))),
+                            false);
+                }).show();
+    }
+
+    private void releaseLfs(Project project, List<File> files, String cleanupRemote) {
+        updateWorkTree(project, R.string.lfs_release_failed, () -> {
+            ReleaseResult result = files == null ? GitUtils.releaseAllLfsFiles(project, cleanupRemote)
+                    : GitUtils.releaseLfsFiles(project, files, cleanupRemote);
+            if (result.files() == 0 && result.cleanedObjects() == 0 && result.keptObjects() == 0) {
+                return getString(R.string.lfs_release_nothing);
+            }
+            if (cleanupRemote == null) return getString(R.string.lfs_release_finished, result.files());
+            return getString(R.string.lfs_release_cache_finished, result.files(), result.cleanedObjects(), result.keptObjects());
+        });
+    }
+
     private String lfsRetryMessage(String warning) {
         return warning == null ? null : getString(R.string.lfs_download_retry_detail, warning);
     }
 
     private void updateWorkTree(Project project, int errorMessage, Callable<String> operation) {
+        runWorkTreeOperation(project, errorMessage, operation, message -> {
+            if (message != null) showMessage(message, false);
+        }, true);
+    }
+
+    private <T> void runWorkTreeOperation(Project project, int errorMessage, Callable<T> operation,
+            Consumer<T> completed, boolean refresh) {
         if (updatingWorkTree || committing || !isCurrentProject(project)) return;
         updatingWorkTree = true;
         findViewById(R.id.progress).setVisibility(View.VISIBLE);
         new Thread(() -> {
-            String result;
-            boolean failed;
+            Runnable finish;
             try {
-                result = operation.call();
-                failed = false;
+                T result = operation.call();
+                finish = () -> completed.accept(result);
             } catch (Exception e) {
                 Log.e("Pocket Git", "", e);
-                result = getString(errorMessage, e.getMessage());
-                failed = true;
+                String message = getString(errorMessage, e.getMessage());
+                finish = () -> showMessage(message, true);
             }
-            String message = result;
-            boolean error = failed;
+            Runnable deliver = finish;
             runOnUiThread(() -> {
                 updatingWorkTree = false;
+                if (!isFinishing() && !isDestroyed()) findViewById(R.id.progress).setVisibility(View.GONE);
                 if (!isCurrentProject(project)) return;
-                if (message != null) showMessage(message, error);
-                refreshFiles(false);
+                deliver.run();
+                if (refresh) refreshFiles(false);
             });
-        }, "Update Git work tree").start();
+        }, "Git work tree").start();
     }
 
     private boolean isCurrentProject(Project project) {
-        return !isFinishing() && !isDestroyed() && mProject != null && mProject.getId() == project.getId();
+        return !isFinishing() && !isDestroyed() && mProject != null && project != null
+                && mProject.getId() == project.getId() && mProject.getLocalPath().equals(project.getLocalPath());
     }
 
     @SuppressLint({"InflateParams"})

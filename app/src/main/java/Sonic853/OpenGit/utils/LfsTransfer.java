@@ -94,17 +94,89 @@ final class LfsTransfer {
         JSONObject action = action(item, Protocol.OPERATION_DOWNLOAD);
         if (action == null) throw new IOException("Git LFS 服务器未提供下载地址");
 
+        try (Response response = execute(actionRequest(endpoint, item, action).get().build(), endpoint);
+             InputStream content = response.body().byteStream()) {
+            File saved = cacheObject(repository, pointer, content);
+            if (saved == null) throw invalidObject();
+            return saved;
+        }
+    }
+
+    static boolean preserveLocalObject(Repository repository, LfsPointer pointer, File workTreeFile) throws IOException {
+        File cached = cachedFile(repository, pointer);
+        try (InputStream content = new FileInputStream(workTreeFile)) {
+            if (cached != null && matchesObject(cached, pointer)) {
+                return copyMatchingObject(pointer, content, NullOutputStream.INSTANCE);
+            }
+            return cacheObject(repository, pointer, content) != null;
+        }
+    }
+
+    int cleanCachedObjects(Collection<LfsPointer> candidates) {
+        if (candidates.isEmpty()) return 0;
+        int cleaned = 0;
+        try {
+            Endpoint endpoint = endpoint(false);
+            List<LfsPointer> objects = List.copyOf(candidates);
+            for (int start = 0; start < objects.size(); start += BATCH_SIZE) {
+                List<LfsPointer> group = objects.subList(start, Math.min(start + BATCH_SIZE, objects.size()));
+                Map<String, JSONObject> entries = batch(endpoint, Protocol.OPERATION_DOWNLOAD, group, null, true);
+                for (LfsPointer pointer : group) {
+                    JSONObject item = entries.get(pointer.getOid().name());
+                    if (!item.isNull("error")) continue;
+                    JSONObject download = action(item, Protocol.OPERATION_DOWNLOAD);
+                    File local = cachedFile(repository, pointer);
+                    if (download != null && local != null && canReadObject(endpoint, item, download, pointer, local)
+                            && deleteCachedObject(pointer)) {
+                        cleaned++;
+                    }
+                }
+            }
+        } catch (IOException unavailable) {
+            // Keep every object whose remote copy could not be confirmed.
+        }
+        return cleaned;
+    }
+
+    private boolean canReadObject(Endpoint endpoint, JSONObject item, JSONObject action, LfsPointer pointer, File local)
+            throws IOException {
+        Request.Builder request = actionRequest(endpoint, item, action).get().header("Accept-Encoding", "identity");
+        if (pointer.getSize() > 0) request.header("Range", "bytes=0-0");
+        try (Response response = execute(request.build(), endpoint)) {
+            boolean sameSize = response.code() == 206
+                    ? pointer.getSize() > 0 && ("bytes 0-0/" + pointer.getSize()).equalsIgnoreCase(response.header("Content-Range"))
+                    : response.code() == 200 && response.body().contentLength() == pointer.getSize();
+            if (!sameSize) return false;
+            if (pointer.getSize() == 0) return true;
+            try (InputStream cached = new FileInputStream(local)) {
+                int firstByte = cached.read();
+                return firstByte >= 0 && response.body().byteStream().read() == firstByte;
+            }
+        } catch (HttpFailure rejected) {
+            if (rejected.status == 403 || rejected.status == 404 || rejected.status == 416) return false;
+            throw rejected;
+        }
+    }
+
+    private boolean deleteCachedObject(LfsPointer pointer) throws IOException {
+        File object = cachedFile(repository, pointer);
+        if (object == null) return false;
+        File gitDir = repository.getDirectory();
+        File location = new File(gitDir.getCanonicalFile(), gitDir.toPath().relativize(object.toPath()).toString());
+        // A symlinked LFS cache may be shared by other repositories.
+        return location.equals(location.getCanonicalFile()) && AndroidFileAccess.deleteIfExists(location.toPath());
+    }
+
+    private static File cacheObject(Repository repository, LfsPointer pointer, InputStream content) throws IOException {
         File object = new Lfs(repository).getMediaFile(pointer.getOid()).toFile();
         File directory = object.getParentFile();
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
             throw new IOException("无法创建 Git LFS 对象目录");
         }
-        File temporary = File.createTempFile("download-", ".lfs", directory);
+        File temporary = File.createTempFile("object-", ".lfs", directory);
         try {
-            try (Response response = execute(actionRequest(endpoint, item, action).get().build(), endpoint);
-                 InputStream content = response.body().byteStream();
-                 OutputStream output = new FileOutputStream(temporary)) {
-                copyVerified(pointer, content, output);
+            try (OutputStream output = new FileOutputStream(temporary)) {
+                if (!copyMatchingObject(pointer, content, output)) return null;
             }
             AndroidFileAccess.move(temporary.toPath(), object.toPath(), StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
@@ -140,9 +212,7 @@ final class LfsTransfer {
     private void uploadFile(Endpoint endpoint, JSONObject item, JSONObject action, LfsPointer pointer) throws IOException {
         File file = cachedFile(repository, pointer);
         if (file == null) throw new IOException("本地缺少 Git LFS 对象：" + pointer.getOid().name());
-        try (InputStream content = new FileInputStream(file)) {
-            copyVerified(pointer, content, NullOutputStream.INSTANCE);
-        }
+        if (!matchesObject(file, pointer)) throw invalidObject();
         Request.Builder builder = actionRequest(endpoint, item, action);
         String type = builder.build().header("Content-Type");
         MediaType mediaType = type == null ? BINARY : MediaType.parse(type);
@@ -151,24 +221,37 @@ final class LfsTransfer {
         }
     }
 
-    private static void copyVerified(LfsPointer pointer, InputStream input, OutputStream output) throws IOException {
+    private static boolean matchesObject(File file, LfsPointer pointer) throws IOException {
+        try (InputStream content = new FileInputStream(file)) {
+            return copyMatchingObject(pointer, content, NullOutputStream.INSTANCE);
+        }
+    }
+
+    private static boolean copyMatchingObject(LfsPointer pointer, InputStream input, OutputStream output) throws IOException {
         MessageDigest digest = org.eclipse.jgit.lfs.lib.Constants.newMessageDigest();
         long remaining = pointer.getSize();
         byte[] buffer = new byte[32 * 1024];
         int length;
         while ((length = input.read(buffer)) != -1) {
-            if (length > remaining) throw new IOException("Git LFS 对象大小不符");
+            if (length > remaining) return false;
             remaining -= length;
             digest.update(buffer, 0, length);
             output.write(buffer, 0, length);
         }
-        if (remaining != 0 || !pointer.getOid().equals(LongObjectId.fromRaw(digest.digest()))) {
-            throw new IOException("Git LFS 对象大小或 SHA-256 校验失败");
-        }
+        return remaining == 0 && pointer.getOid().equals(LongObjectId.fromRaw(digest.digest()));
+    }
+
+    private static IOException invalidObject() {
+        return new IOException("Git LFS 对象大小或 SHA-256 校验失败");
     }
 
     private Map<String, JSONObject> batch(Endpoint endpoint, String operation, List<LfsPointer> pointers, String ref)
             throws IOException {
+        return batch(endpoint, operation, pointers, ref, false);
+    }
+
+    private Map<String, JSONObject> batch(Endpoint endpoint, String operation, List<LfsPointer> pointers, String ref,
+            boolean allowUnavailable) throws IOException {
         try {
             JSONArray requested = new JSONArray();
             Map<String, Long> sizes = new HashMap<>();
@@ -201,9 +284,11 @@ final class LfsTransfer {
                 if (size == null) continue;
                 if (item.has("error") && !item.isNull("error")) {
                     int code = item.getJSONObject("error").getInt("code");
-                    throw new IOException("Git LFS 对象请求失败（" + code + "）：" + oid);
+                    if (!allowUnavailable) throw new IOException("Git LFS 对象请求失败（" + code + "）：" + oid);
+                } else if (size != item.getLong("size")) {
+                    throw new IOException("Git LFS 对象响应与请求不符");
                 }
-                if (size != item.getLong("size") || entries.put(oid, item) != null) {
+                if (entries.put(oid, item) != null) {
                     throw new IOException("Git LFS 对象响应与请求不符");
                 }
             }
@@ -366,6 +451,14 @@ final class LfsTransfer {
         return request;
     }
 
+    private static final class HttpFailure extends IOException {
+        final int status;
+        HttpFailure(int status) {
+            super("Git LFS 请求失败（HTTP " + status + "）");
+            this.status = status;
+        }
+    }
+
     private Response execute(Request request, Endpoint endpoint) throws IOException {
         for (int redirects = 0; redirects <= 5; redirects++) {
             Response response = HTTP.newCall(request).execute();
@@ -380,7 +473,7 @@ final class LfsTransfer {
                 }
                 throw new IOException("Git LFS 未通过身份验证（HTTP 401）");
             }
-            if (status < 300 || status >= 400 || location == null) throw new IOException("Git LFS 请求失败（HTTP " + status + "）");
+            if (status < 300 || status >= 400 || location == null) throw new HttpFailure(status);
 
             HttpUrl next = request.url().resolve(location);
             if (next == null || !next.username().isEmpty() || !next.password().isEmpty()

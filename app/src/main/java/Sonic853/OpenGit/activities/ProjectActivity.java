@@ -10,9 +10,11 @@ import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.Spinner;
+import androidx.appcompat.widget.SwitchCompat;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.data.Project;
+import com.Sonic853.OpenGit.data.Project.LfsSettings;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import java.io.File;
 import java.io.IOException;
@@ -55,6 +57,9 @@ public class ProjectActivity extends CredentialFormActivity {
         setText(R.id.edit_name, project == null ? getIntent().getStringExtra("name") : project.getName());
         setText(R.id.edit_url, project == null ? getIntent().getStringExtra("url") : project.getUrl());
         setText(R.id.edit_local_path, project == null ? getIntent().getStringExtra("local_path") : project.getLocalPath());
+        LfsSettings lfs = project == null ? LfsSettings.DEFAULT : project.getLfsSettings();
+        ((SwitchCompat) findViewById(R.id.lfs_on_demand)).setChecked(lfs.onDemand());
+        setText(R.id.edit_lfs_confirm_mib, Integer.toString(lfs.confirmMiB()));
         bindDirectory();
     }
 
@@ -148,8 +153,19 @@ public class ProjectActivity extends CredentialFormActivity {
             if (!validateForm()) return false;
             fields = formValues();
         }
+        EditText threshold = findViewById(R.id.edit_lfs_confirm_mib);
+        int confirmMiB;
+        try {
+            confirmMiB = Integer.parseInt(threshold.getText().toString().trim());
+            if (confirmMiB < 0) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+            threshold.setError(getText(R.string.error_lfs_confirm_mib));
+            threshold.requestFocus();
+            return false;
+        }
+        LfsSettings lfs = new LfsSettings(((SwitchCompat) findViewById(R.id.lfs_on_demand)).isChecked(), confirmMiB);
         try (ProjectsDataSource db = new ProjectsDataSource(this).open()) {
-            db.saveProject(projectId, text(R.id.edit_name).trim(), url, path, selection(), fields);
+            db.saveProject(projectId, text(R.id.edit_name).trim(), url, path, selection(), fields, lfs);
         }
         setResult(RESULT_SAVE);
         return true;

@@ -19,9 +19,23 @@ public class Project {
     public final long credentialId;
     public final LocalCredential overrides;
     private final LocalCredential base;
+    private final LfsSettings lfsSettings;
+
+    public record LfsSettings(boolean onDemand, int confirmMiB) {
+        public static final LfsSettings DEFAULT = new LfsSettings(false, 50);
+
+        public boolean needsConfirmation(long size) {
+            return size > confirmMiB * 1024L * 1024L;
+        }
+    }
 
     public Project(int id, String name, String url, String localPath, String state,
             long credentialId, LocalCredential overrides, LocalCredential base) {
+        this(id, name, url, localPath, state, credentialId, overrides, base, LfsSettings.DEFAULT);
+    }
+
+    public Project(int id, String name, String url, String localPath, String state,
+            long credentialId, LocalCredential overrides, LocalCredential base, LfsSettings lfsSettings) {
         this.id = id;
         this.name = name;
         this.url = url;
@@ -30,6 +44,7 @@ public class Project {
         this.credentialId = credentialId;
         this.overrides = overrides;
         this.base = base == null ? new LocalCredential() : base;
+        this.lfsSettings = lfsSettings;
         // Without a saved credential there is no profile preference to override .git/config.
         if (base == null) this.base.signingMode = SigningMode.INHERIT;
     }
@@ -48,6 +63,7 @@ public class Project {
     public String getUrl() { return url; }
     public String getLocalPath() { return localPath; }
     public String getState() { return state; }
+    public LfsSettings getLfsSettings() { return lfsSettings; }
 
     public LocalCredential authenticationSource() {
         if (credentialId != INDIVIDUAL) return base;

@@ -6,13 +6,16 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.text.TextUtils;
+import com.Sonic853.OpenGit.data.Project.LfsSettings;
 import java.net.URISyntaxException;
 import org.eclipse.jgit.transport.URIish;
 
 public class PocketDbHelper extends SQLiteOpenHelper {
     public static final String DATABASE_NAME = "PocketGit.db";
-    public static final int DATABASE_VERSION = 8;
+    public static final int DATABASE_VERSION = 9;
     private static final String PROJECT_SIGNING_COLUMN = "commit_signing_disabled INTEGER NOT NULL DEFAULT 0";
+    private static final String LFS_MODE_COLUMN = "lfs_on_demand INTEGER NOT NULL DEFAULT 0";
+    private static final String LFS_THRESHOLD_COLUMN = "lfs_confirm_mib INTEGER NOT NULL DEFAULT " + LfsSettings.DEFAULT.confirmMiB();
     private static final String[] GPG_COLUMNS = {"signing_mode TEXT", "gpg_key TEXT", "gpg_key_data TEXT"};
     private static final String GPG_SIGNER_COLUMN = "gpg_signing_fingerprint TEXT";
     private static final String FIELDS = "author TEXT, email TEXT, authentication INTEGER NOT NULL DEFAULT -1,"
@@ -26,7 +29,8 @@ public class PocketDbHelper extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT, url TEXT, local_path TEXT, state TEXT,"
-                + "credential_id INTEGER NOT NULL DEFAULT 0, password TEXT, " + PROJECT_SIGNING_COLUMN + ", " + FIELDS + ")");
+                + "credential_id INTEGER NOT NULL DEFAULT 0, password TEXT, " + PROJECT_SIGNING_COLUMN + ", "
+                + LFS_MODE_COLUMN + ", " + LFS_THRESHOLD_COLUMN + ", " + FIELDS + ")");
         db.execSQL("CREATE TABLE IF NOT EXISTS credentials (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,"
                 + "is_default INTEGER NOT NULL DEFAULT 0, sort_order INTEGER, " + FIELDS + ")");
     }
@@ -64,6 +68,10 @@ public class PocketDbHelper extends SQLiteOpenHelper {
                             new Object[]{rows.getPosition() + 1, rows.getLong(0)});
                 }
             }
+        }
+        if (oldVersion < 9) {
+            addColumn(db, "projects", LFS_MODE_COLUMN);
+            addColumn(db, "projects", LFS_THRESHOLD_COLUMN);
         }
     }
 

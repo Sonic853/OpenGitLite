@@ -16,6 +16,18 @@
                 android:layout_marginTop="16dp" android:labelFor="@+id/project_credential" android:text="@string/user_credentials" />
             <Spinner android:id="@id/project_credential" android:layout_width="match_parent" android:layout_height="wrap_content" android:saveEnabled="false" />
             <include layout="@layout/credential_fields" />
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/lfs_on_demand"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/lfs_on_demand" />
+            <TextView android:textAppearance="?android:textAppearanceMedium"
+                android:textColor="@color/appearance_secondary_text" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:labelFor="@+id/edit_lfs_confirm_mib" android:text="@string/lfs_confirm_mib" />
+            <com.Sonic853.OpenGit.widgets.ValidationEditText android:id="@id/edit_lfs_confirm_mib"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

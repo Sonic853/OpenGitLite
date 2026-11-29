@@ -1,15 +1,35 @@
 package com.Sonic853.OpenGit.utils;
 
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.SystemClock;
+import android.text.format.Formatter;
+import android.view.View;
+import android.widget.CheckBox;
+import android.widget.ListView;
+import android.widget.TextView;
+import androidx.appcompat.widget.Toolbar;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.platform.view.inspector.WindowInspectorCompat;
+import com.Sonic853.OpenGit.R;
+import com.Sonic853.OpenGit.activities.FilesActivity;
 import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.data.Project;
+import com.Sonic853.OpenGit.data.Project.LfsSettings;
+import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Credentials;
 import okhttp3.mockwebserver.Dispatcher;
@@ -39,6 +59,7 @@ import static org.junit.Assert.*;
 public class GitLfsTest {
     private static final NullProgressMonitor PROGRESS = NullProgressMonitor.INSTANCE;
     private static final String ASSET = "asset.bin";
+    private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     @Rule public final TemporaryFolder temp = new TemporaryFolder(
             InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir());
 
@@ -133,6 +154,235 @@ public class GitLfsTest {
         }
     }
 
+    @Test public void onDemandDefersCloneAndPullAndDownloadsOnlyTheRequestedFile() throws Exception {
+        byte[] first = payload(32785, 124);
+        byte[] next = payload(16389, 125);
+        LfsSettings mode = new LfsSettings(true, 1);
+        assertFalse(mode.needsConfirmation(1024L * 1024));
+        assertTrue(mode.needsConfirmation(1024L * 1024 + 1));
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, first)) {
+            Project work = checkout("on-demand", origin, mode);
+            File asset = file(work, ASSET);
+            File other = file(work, "editable.bin");
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            assertArrayEquals(pointerBytes(pointer(first)), Files.readAllBytes(asset.toPath()));
+            assertEquals(0, lfs.server.getRequestCount());
+
+            var pending = GitUtils.pendingLfsFile(work, asset);
+            assertNotNull(pending);
+            assertFalse(pending.cached());
+            assertEquals(first.length, pending.size());
+            GitUtils.downloadLfsFile(work, pending, "origin");
+            assertArrayEquals(first, Files.readAllBytes(asset.toPath()));
+            assertArrayEquals(pointerBytes(pointer(first)), Files.readAllBytes(other.toPath()));
+            assertEquals(2, lfs.server.getRequestCount());
+            var cached = GitUtils.pendingLfsFile(work, other);
+            assertTrue(cached.cached());
+            GitUtils.downloadLfsFile(work, cached, null);
+            assertEquals(2, lfs.server.getRequestCount());
+
+            try (Git seed = Git.cloneRepository().setURI(work.getUrl()).setDirectory(temp.newFolder("next")).call()) {
+                lfs.objects.put(pointer(next).getOid().name(), next);
+                Files.write(new File(seed.getRepository().getWorkTree(), ASSET).toPath(), pointerBytes(pointer(next)));
+                seed.add().addFilepattern(ASSET).call();
+                seed.commit().setAuthor("Tester", "tester@example.invalid").setCommitter("Tester", "tester@example.invalid")
+                        .setMessage("Next LFS object").call();
+                seed.push().call();
+            }
+            assertNull(GitUtils.pullRepository(work, PROGRESS, "origin"));
+            assertArrayEquals(pointerBytes(pointer(next)), Files.readAllBytes(asset.toPath()));
+            assertEquals(2, lfs.server.getRequestCount());
+            var outdated = GitUtils.pendingLfsFile(work, asset);
+            byte[] edit = "edited while a download was pending".getBytes(UTF_8);
+            Files.write(asset.toPath(), edit);
+            try {
+                GitUtils.downloadLfsFile(work, outdated, "origin");
+                fail("The confirmation must not apply to a changed working file");
+            } catch (IOException expected) {
+                assertArrayEquals(edit, Files.readAllBytes(asset.toPath()));
+            }
+            assertEquals(2, lfs.server.getRequestCount());
+            lfs.assertHealthy();
+        }
+    }
+
+    @Test public void releasesSelectedAndAllFilesAndCleansOnlyRecoverableObjects() throws Exception {
+        byte[] remoteData = payload(32785, 126);
+        byte[] localData = payload(32671, 127);
+        LfsPointer remotePointer = pointer(remoteData);
+        LfsPointer localPointer = pointer(localData);
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, remoteData)) {
+            Project work = checkout("release", origin);
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            File asset = file(work, ASSET);
+            File edited = file(work, "editable.bin");
+            byte[] edit = remoteData.clone();
+            edit[0] ^= 1;
+            Files.write(edited.toPath(), edit);
+            File local = file(work, "nested/local.bin");
+            assertTrue(local.getParentFile().mkdir());
+            Files.write(local.toPath(), localData);
+            GitUtils.stageFiles(work, List.of(new GitFile(local, GitFile.UNTRACKED)));
+            ObjectId committed = GitUtils.commit(work, "Local-only LFS object");
+            File staged = file(work, "staged.bin");
+            Files.write(staged.toPath(), localData);
+            GitUtils.stageFiles(work, List.of(new GitFile(staged, GitFile.UNTRACKED)));
+
+            try (Repository repository = GitUtils.getRepository(work)) {
+                Lfs objects = new Lfs(repository);
+                var localObject = objects.getMediaFile(localPointer.getOid());
+                var remoteObject = objects.getMediaFile(remotePointer.getOid());
+                // Imported work trees may have the real file and no local cache yet.
+                Files.delete(localObject);
+                int requests = lfs.server.getRequestCount();
+                assertEquals(1, GitUtils.releaseLfsFiles(work, List.of(asset), null).files());
+                assertArrayEquals(pointerBytes(remotePointer), Files.readAllBytes(asset.toPath()));
+                assertArrayEquals(localData, Files.readAllBytes(local.toPath()));
+                assertTrue(Files.exists(remoteObject));
+
+                assertEquals(1, GitUtils.releaseAllLfsFiles(work, null).files());
+                assertArrayEquals(pointerBytes(localPointer), Files.readAllBytes(local.toPath()));
+                assertArrayEquals(localData, Files.readAllBytes(localObject));
+                assertArrayEquals(edit, Files.readAllBytes(edited.toPath()));
+                assertArrayEquals(localData, Files.readAllBytes(staged.toPath()));
+                assertEquals(requests, lfs.server.getRequestCount());
+
+                lfs.denyObjectDownload = true;
+                var unavailable = GitUtils.releaseAllLfsFiles(work, "origin");
+                assertEquals(0, unavailable.cleanedObjects());
+                assertEquals(2, unavailable.keptObjects());
+                assertTrue(Files.exists(remoteObject));
+                lfs.denyObjectDownload = false;
+
+                lfs.corruptDownloads = true;
+                assertEquals(0, GitUtils.releaseAllLfsFiles(work, "origin").cleanedObjects());
+                assertTrue(Files.exists(remoteObject));
+                lfs.corruptDownloads = false;
+
+                var cleaned = GitUtils.releaseAllLfsFiles(work, "origin");
+                assertEquals(0, cleaned.files());
+                assertEquals(1, cleaned.cleanedObjects());
+                assertEquals(1, cleaned.keptObjects());
+                assertFalse(Files.exists(remoteObject));
+                assertTrue(Files.exists(localObject));
+                assertEquals(committed, repository.resolve("HEAD"));
+                assertArrayEquals(pointerBytes(remotePointer), indexed(repository, ASSET));
+
+                var pending = GitUtils.pendingLfsFile(work, asset);
+                assertFalse(pending.cached());
+                GitUtils.downloadLfsFile(work, pending, "origin");
+                assertArrayEquals(remoteData, Files.readAllBytes(asset.toPath()));
+            }
+            lfs.assertHealthy();
+        }
+    }
+
+    @Test public void fileListConfirmsAnOversizeDownloadAndOffersReleaseAllWithCacheCleanup() throws Exception {
+        byte[] data = payload(32801, 131);
+        LfsPointer pointer = pointer(data);
+        LfsSettings mode = new LfsSettings(true, 0);
+        Context app = instrumentation.getTargetContext();
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, data);
+             ProjectsDataSource db = new ProjectsDataSource(app).open()) {
+            Project work = checkout("file-list", origin, mode);
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            int id = (int) db.saveProject(null, work.getName(), work.getUrl(), work.getLocalPath(),
+                    Project.INDIVIDUAL, work.overrides, mode);
+            IntentFilter viewer = new IntentFilter(Intent.ACTION_VIEW);
+            viewer.addDataScheme("file");
+            viewer.addDataType("*/*");
+            Instrumentation.ActivityMonitor opened = instrumentation.addMonitor(viewer, null, true);
+            FilesActivity files = null;
+            try {
+                assertEquals(mode, db.getProject(Integer.toString(id)).getLfsSettings());
+                files = (FilesActivity) instrumentation.startActivitySync(new Intent(app, FilesActivity.class)
+                        .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                File asset = file(work, ASSET);
+                tapFile(files, asset);
+                confirmOpenDialog(app.getString(R.string.lfs_download_open_confirm, ASSET,
+                        Formatter.formatFileSize(app, data.length)), false);
+                assertEquals(0, lfs.server.getRequestCount());
+                assertArrayEquals(pointerBytes(pointer), Files.readAllBytes(asset.toPath()));
+
+                tapFile(files, asset);
+                confirmOpenDialog(app.getString(R.string.lfs_download_open_confirm, ASSET,
+                        Formatter.formatFileSize(app, data.length)), true);
+                await("File opened after the download", () -> opened.getHits() == 1);
+                assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+
+                Toolbar toolbar = files.findViewById(R.id.action_bar);
+                assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+                await("Release all confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
+                main(() -> {
+                    CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
+                    assertFalse(clean.isChecked());
+                    clean.setChecked(true);
+                    assertTrue(dialogView(com.afollestad.materialdialogs.R.id.md_button_positive).performClick());
+                    return null;
+                });
+                try (Repository repository = GitUtils.getRepository(work)) {
+                    var cached = new Lfs(repository).getMediaFile(pointer.getOid());
+                    await("File released and remote-backed cache removed",
+                            () -> asset.length() == pointerBytes(pointer).length && !Files.exists(cached));
+                }
+                assertArrayEquals(pointerBytes(pointer), Files.readAllBytes(asset.toPath()));
+                lfs.assertHealthy();
+            } finally {
+                if (files != null) instrumentation.runOnMainSync(files::finish);
+                instrumentation.removeMonitor(opened);
+                db.deleteProject(id);
+            }
+        }
+    }
+
+    private void tapFile(FilesActivity files, File target) throws Exception {
+        await("File available in the focused file list", () -> main(() -> {
+            ListView list = files.findViewById(R.id.list_files);
+            if (!files.hasWindowFocus() || list.getAdapter() == null) return false;
+            for (int i = 0; i < list.getCount(); i++) {
+                GitFile file = (GitFile) list.getItemAtPosition(i);
+                if (file.getFile().equals(target)) return list.performItemClick(null, i, list.getItemIdAtPosition(i));
+            }
+            return false;
+        }));
+    }
+
+    private void confirmOpenDialog(String expectedMessage, boolean download) throws Exception {
+        int messageId = com.afollestad.materialdialogs.R.id.md_text_message;
+        await("Download confirmation", () -> main(() -> dialogView(messageId) != null));
+        main(() -> {
+            TextView message = (TextView) dialogView(messageId);
+            assertEquals(expectedMessage, message.getText().toString());
+            int button = download ? com.afollestad.materialdialogs.R.id.md_button_positive
+                    : com.afollestad.materialdialogs.R.id.md_button_negative;
+            assertTrue(dialogView(button).performClick());
+            return null;
+        });
+    }
+
+    private static View dialogView(int id) throws Exception {
+        for (View root : WindowInspectorCompat.getGlobalWindowViews()) {
+            View view = root.findViewById(id);
+            if (view != null && view.isShown()) return view;
+        }
+        return null;
+    }
+
+    private static void await(String message, Callable<Boolean> ready) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 10_000;
+        do {
+            if (ready.call()) return;
+            SystemClock.sleep(25);
+        } while (SystemClock.uptimeMillis() < deadline);
+        fail(message);
+    }
+
+    private <T> T main(Callable<T> task) throws Exception {
+        FutureTask<T> future = new FutureTask<>(task);
+        instrumentation.runOnMainSync(future);
+        return future.get();
+    }
+
     @Test public void sendsRepositoryCredentialsToBatchButNotToAnObjectStore() throws Exception {
         byte[] data = payload(259, 113);
         LfsPointer pointer = pointer(data);
@@ -185,11 +435,16 @@ public class GitLfsTest {
     }
 
     private Project checkout(String name, Git origin) throws Exception {
-        Project project = new Project(1, name, origin.getRepository().getDirectory().toURI().toString(),
-                temp.newFolder(name).getPath(), Project.NONE, "", "", "", Project.STATE_UNKNOWN);
-        project.overrides.author = "Tester";
-        project.overrides.email = "tester@example.invalid";
-        return project;
+        return checkout(name, origin, LfsSettings.DEFAULT);
+    }
+
+    private Project checkout(String name, Git origin, LfsSettings lfsSettings) throws Exception {
+        LocalCredential fields = new LocalCredential();
+        fields.authentication = Project.NONE;
+        fields.author = "Tester";
+        fields.email = "tester@example.invalid";
+        return new Project(1, name, origin.getRepository().getDirectory().toURI().toString(),
+                temp.newFolder(name).getPath(), Project.STATE_UNKNOWN, Project.INDIVIDUAL, fields, null, lfsSettings);
     }
 
     private static File file(Project project, String name) { return new File(project.getLocalPath(), name); }
@@ -219,6 +474,7 @@ public class GitLfsTest {
         final MockWebServer server = new MockWebServer();
         final Map<String, byte[]> objects = new ConcurrentHashMap<>();
         volatile boolean corruptDownloads;
+        volatile boolean denyObjectDownload;
         volatile boolean rejectUploads;
         volatile String lastVerified;
         volatile String objectStore;
@@ -250,12 +506,15 @@ public class GitLfsTest {
                     String oid = object.getString("oid");
                     JSONObject actions = new JSONObject();
                     if ("download".equals(batch.getString("operation"))) {
-                        assertTrue("Unknown fixture object " + oid, objects.containsKey(oid));
-                        JSONObject download = new JSONObject().put("href", objectStore != null ? objectStore
-                                : server.url("/raw/" + oid).toString());
-                        if (objectStore != null) download.put("header", new JSONObject().put("X-Test-Object", "object-token"));
-                        actions.put("download", download);
-                        object.put("actions", actions);
+                        if (objects.containsKey(oid)) {
+                            JSONObject download = new JSONObject().put("href", objectStore != null ? objectStore
+                                    : server.url("/raw/" + oid).toString());
+                            if (objectStore != null) download.put("header", new JSONObject().put("X-Test-Object", "object-token"));
+                            actions.put("download", download);
+                            object.put("actions", actions);
+                        } else {
+                            object.put("error", new JSONObject().put("code", 404));
+                        }
                     } else if (rejectUploads) {
                         object.put("error", new JSONObject().put("code", 403));
                     } else if (!objects.containsKey(oid)) {
@@ -271,8 +530,14 @@ public class GitLfsTest {
             }
             String oid = path.substring(path.lastIndexOf('/') + 1);
             if ("GET".equals(request.getMethod())) {
+                if (denyObjectDownload || !objects.containsKey(oid)) return new MockResponse().setResponseCode(404);
                 byte[] bytes = objects.get(oid).clone();
                 if (corruptDownloads) bytes[0] ^= 1;
+                if ("bytes=0-0".equals(request.getHeader("Range"))) {
+                    assertEquals("identity", request.getHeader("Accept-Encoding"));
+                    return new MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-0/" + bytes.length)
+                            .setBody(new Buffer().writeByte(bytes[0]));
+                }
                 return new MockResponse().setBody(new Buffer().write(bytes));
             }
             if ("PUT".equals(request.getMethod())) {

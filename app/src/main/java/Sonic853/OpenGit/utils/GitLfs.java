@@ -17,10 +17,15 @@ import java.io.PrintStream;
 import java.net.URISyntaxException;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.WeakHashMap;
@@ -49,6 +54,7 @@ import org.eclipse.jgit.revwalk.ObjectWalk;
 import org.eclipse.jgit.revwalk.RevObject;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.URIish;
+import org.eclipse.jgit.treewalk.TreeWalk;
 import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.util.LfsFactory;
 import org.eclipse.jgit.util.SystemReader;
@@ -133,6 +139,13 @@ public final class GitLfs extends LfsFactory {
         return names.size() == 1 ? names.iterator().next() : Constants.DEFAULT_REMOTE_NAME;
     }
 
+    static List<String> downloadRemotes(Repository repository) throws IOException {
+        String preferred = downloadRemote(repository);
+        List<String> remotes = new ArrayList<>(new TreeSet<>(repository.getRemoteNames()));
+        if (remotes.isEmpty() || remotes.remove(preferred)) remotes.add(0, preferred);
+        return List.copyOf(remotes);
+    }
+
     @Override public boolean isAvailable() { return true; }
 
     @Override public boolean isEnabled(Repository repository) {
@@ -213,7 +226,7 @@ public final class GitLfs extends LfsFactory {
         if (context == null) context = CLONING.get();
         try {
             File file = LfsTransfer.cachedFile(repository, pointer);
-            if (file == null && context != null) {
+            if (file == null && context != null && !context.project.getLfsSettings().onDemand()) {
                 if (Looper.myLooper() == Looper.getMainLooper()) throw new IOException("Git LFS 文件待下载");
                 file = context.transfer(repository).download(pointer);
             }
@@ -266,6 +279,67 @@ public final class GitLfs extends LfsFactory {
         while ((length = source.read(buffer)) != -1) destination.write(buffer, 0, length);
     }
 
+    public static final class PendingFile {
+        private final IndexedPointer file;
+        private final String branch;
+        private final boolean cached;
+        private final List<String> remotes;
+
+        private PendingFile(IndexedPointer file, String branch, boolean cached, List<String> remotes) {
+            this.file = file;
+            this.branch = branch;
+            this.cached = cached;
+            this.remotes = remotes;
+        }
+
+        public long size() { return file.pointer().getSize(); }
+        public boolean cached() { return cached; }
+        public List<String> remotes() { return remotes; }
+    }
+
+    private record IndexedPointer(DirCacheEntry entry, File target, byte[] bytes, LfsPointer pointer) {}
+
+    static boolean mightBePointer(File file) {
+        long size = file.length();
+        return size > 0 && size <= MAX_POINTER;
+    }
+
+    static PendingFile pendingFile(Repository repository, String path) throws IOException {
+        if (!LfsFactory.getInstance().isEnabled(repository)) return null;
+        File root = repository.getWorkTree().getCanonicalFile();
+        String branch = repository.getFullBranch();
+        DirCacheEntry entry = repository.readDirCache().getEntry(path);
+        try (ObjectReader reader = repository.newObjectReader()) {
+            IndexedPointer file = workTreePointer(repository, root, entry, reader);
+            if (file == null) return null;
+            boolean cached = LfsTransfer.cachedFile(repository, file.pointer()) != null;
+            return new PendingFile(file, branch, cached, cached ? List.of() : downloadRemotes(repository));
+        }
+    }
+
+    static void downloadFile(Repository repository, PendingFile pending, String remote) throws IOException {
+        IndexedPointer file = pending.file;
+        File root = repository.getWorkTree().getCanonicalFile();
+        String path = file.entry().getPathString();
+        WorkTreeCheck unchanged = () -> Objects.equals(pending.branch, repository.getFullBranch())
+                && Arrays.equals(file.bytes(), readWorkTreePointer(root, file.target()))
+                && isLfsPath(repository, path);
+        if (!LfsFactory.getInstance().isEnabled(repository) || !new File(root, path).equals(file.target())
+                || !sameEntry(file.entry(), repository.readDirCache().getEntry(path)) || !unchanged.matches()) {
+            throw new IOException("文件已更改，请重新打开");
+        }
+        File content = LfsTransfer.cachedFile(repository, file.pointer());
+        if (content == null) {
+            // A cache hit did not request permission for a network download.
+            if (remote == null) throw new IOException("本地 LFS 缓存已清除，请重新打开下载");
+            useRemote(repository, remote);
+            content = REPOSITORIES.get(repository).transfer(repository).download(file.pointer());
+        }
+        if (!replaceWorkTreeFile(repository, file, new FileInputStream(content), unchanged)) {
+            throw new IOException("文件已更改，请重新打开");
+        }
+    }
+
     static int downloadMissingFiles(Repository repository) throws IOException {
         if (!LfsFactory.getInstance().isEnabled(repository)) return 0;
         Context context = REPOSITORIES.get(repository);
@@ -274,42 +348,124 @@ public final class GitLfs extends LfsFactory {
         int count = 0;
         try (ObjectReader reader = repository.newObjectReader()) {
             for (int i = 0; i < index.getEntryCount(); i++) {
-                DirCacheEntry entry = index.getEntry(i);
-                FileMode mode = entry.getFileMode();
-                if (entry.getStage() != 0 || entry.isSkipWorkTree()
-                        || (mode != FileMode.REGULAR_FILE && mode != FileMode.EXECUTABLE_FILE)) continue;
-                File target = new File(root, entry.getPathString());
-                byte[] bytes = readWorkTreePointer(root, target);
-                LfsPointer pointer = pointer(bytes);
-                if (pointer == null) continue;
-                ObjectLoader blob = reader.open(entry.getObjectId(), Constants.OBJ_BLOB);
-                if (blob.getSize() != bytes.length || !Arrays.equals(bytes, blob.getCachedBytes(MAX_POINTER))) continue;
-                Attribute filter = getAttributesForPath(repository, entry.getPathString()).get(Constants.ATTR_FILTER);
-                if (filter == null || !"lfs".equals(filter.getValue())) continue;
-
-                File object = context.transfer(repository).download(pointer);
-                if (replaceWorkTreePointer(repository, root, target, entry, bytes, object)) count++;
+                IndexedPointer file = workTreePointer(repository, root, index.getEntry(i), reader);
+                if (file == null) continue;
+                File object = context.transfer(repository).download(file.pointer());
+                if (replaceWorkTreeFile(repository, file, new FileInputStream(object),
+                        () -> Arrays.equals(file.bytes(), readWorkTreePointer(root, file.target())))) count++;
             }
         }
         return count;
     }
 
-    private static boolean replaceWorkTreePointer(Repository repository, File root, File target, DirCacheEntry entry,
-            byte[] pointer, File object) throws IOException {
-        if (!Arrays.equals(pointer, readWorkTreePointer(root, target))) return false;
-        File temporary = File.createTempFile(".lfs-", ".tmp", target.getParentFile());
+    public record ReleaseResult(int files, int cleanedObjects, int keptObjects) {}
+
+    static ReleaseResult releaseFiles(Repository repository, Set<String> paths, String cleanupRemote) throws IOException {
+        if (!LfsFactory.getInstance().isEnabled(repository)) return new ReleaseResult(0, 0, 0);
+        ObjectId head = repository.resolve(Constants.HEAD);
+        if (head == null) return new ReleaseResult(0, 0, 0);
+        ObjectId headTree = repository.resolve(head.name() + "^{tree}");
+        File root = repository.getWorkTree().getCanonicalFile();
+        DirCache index = repository.readDirCache();
+        Set<LfsPointer> cleanup = new TreeSet<>();
+        int count = 0;
+        try (ObjectReader reader = repository.newObjectReader()) {
+            for (int i = 0; i < index.getEntryCount(); i++) {
+                DirCacheEntry entry = index.getEntry(i);
+                String path = entry.getPathString();
+                if (!isTrackedFile(entry) || paths != null && !paths.contains(path)) continue;
+                File target = new File(root, path);
+                FileSnapshot original = snapshot(root, target);
+                if (original == null) continue;
+                IndexedPointer file = indexedPointer(repository, entry, target, reader, null);
+                if (file == null) continue;
+                try (TreeWalk committed = TreeWalk.forPath(reader, path, headTree)) {
+                    if (committed == null || committed.getFileMode(0) != entry.getFileMode()
+                            || !committed.getObjectId(0).equals(entry.getObjectId())) continue;
+                }
+                if (!Arrays.equals(file.bytes(), readWorkTreePointer(root, target))) {
+                    if (original.size() != file.pointer().getSize()
+                            || !LfsTransfer.preserveLocalObject(repository, file.pointer(), target)) continue;
+                    // Keep a verified copy until the work tree replacement succeeds.
+                    if (!replaceWorkTreeFile(repository, file, new ByteArrayInputStream(file.bytes()),
+                            () -> head.equals(repository.resolve(Constants.HEAD)) && original.equals(snapshot(root, target))
+                                    && LfsTransfer.cachedFile(repository, file.pointer()) != null
+                                    && isLfsPath(repository, path))) continue;
+                    count++;
+                }
+                if (cleanupRemote != null && LfsTransfer.cachedFile(repository, file.pointer()) != null) {
+                    cleanup.add(file.pointer());
+                }
+            }
+        }
+        int cleaned = 0;
+        if (!cleanup.isEmpty()) {
+            useRemote(repository, cleanupRemote);
+            try {
+                cleaned = REPOSITORIES.get(repository).transfer(repository).cleanCachedObjects(cleanup);
+            } catch (IOException unavailable) {
+                // The work tree has already been released, and the local objects are still available.
+            }
+        }
+        return new ReleaseResult(count, cleaned, cleanup.size() - cleaned);
+    }
+
+    private static IndexedPointer workTreePointer(Repository repository, File root, DirCacheEntry entry,
+            ObjectReader reader) throws IOException {
+        if (!isTrackedFile(entry)) return null;
+        File target = new File(root, entry.getPathString());
+        byte[] bytes = readWorkTreePointer(root, target);
+        if (bytes.length == 0) return null;
+        return indexedPointer(repository, entry, target, reader, bytes);
+    }
+
+    private static IndexedPointer indexedPointer(Repository repository, DirCacheEntry entry, File target,
+            ObjectReader reader, byte[] expected) throws IOException {
+        ObjectLoader blob = reader.open(entry.getObjectId(), Constants.OBJ_BLOB);
+        if (blob.getSize() > MAX_POINTER || expected != null && blob.getSize() != expected.length) return null;
+        byte[] bytes = blob.getCachedBytes(MAX_POINTER);
+        if (expected != null && !Arrays.equals(expected, bytes)) return null;
+        LfsPointer pointer = pointer(bytes);
+        return pointer == null || !isLfsPath(repository, entry.getPathString()) ? null
+                : new IndexedPointer(entry, target, bytes, pointer);
+    }
+
+    private static boolean isLfsPath(Repository repository, String path) throws IOException {
+        Attribute filter = getAttributesForPath(repository, path).get(Constants.ATTR_FILTER);
+        return filter != null && "lfs".equals(filter.getValue());
+    }
+
+    private static boolean isTrackedFile(DirCacheEntry entry) {
+        return entry != null && entry.getStage() == 0 && !entry.isSkipWorkTree()
+                && (entry.getFileMode() == FileMode.REGULAR_FILE || entry.getFileMode() == FileMode.EXECUTABLE_FILE);
+    }
+
+    private static boolean sameEntry(DirCacheEntry expected, DirCacheEntry live) {
+        return isTrackedFile(live) && live.getFileMode() == expected.getFileMode()
+                && live.getObjectId().equals(expected.getObjectId());
+    }
+
+    @FunctionalInterface
+    private interface WorkTreeCheck {
+        boolean matches() throws IOException;
+    }
+
+    private static boolean replaceWorkTreeFile(Repository repository, IndexedPointer file, InputStream replacement,
+            WorkTreeCheck unchanged) throws IOException {
+        File target = file.target();
+        File temporary = null;
         try {
-            try (InputStream source = new FileInputStream(object);
-                 OutputStream destination = new FileOutputStream(temporary)) {
-                copy(source, destination);
+            try (InputStream source = replacement) {
+                if (!unchanged.matches()) return false;
+                temporary = File.createTempFile(".lfs-", ".tmp", target.getParentFile());
+                try (OutputStream destination = new FileOutputStream(temporary)) {
+                    copy(source, destination);
+                }
             }
             // Re-check the index and work tree after preparing the whole replacement.
             DirCache locked = repository.lockDirCache();
             try {
-                DirCacheEntry live = locked.getEntry(entry.getPathString());
-                if (live == null || live.getStage() != 0 || live.isSkipWorkTree()
-                        || live.getFileMode() != entry.getFileMode() || !live.getObjectId().equals(entry.getObjectId())
-                        || !Arrays.equals(pointer, readWorkTreePointer(root, target))) return false;
+                if (!sameEntry(file.entry(), locked.getEntry(file.entry().getPathString())) || !unchanged.matches()) return false;
                 FS fs = repository.getFS();
                 if (fs.supportsExecute() && fs.canExecute(target)) fs.setExecute(temporary, true);
                 AndroidFileAccess.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
@@ -319,14 +475,31 @@ public final class GitLfs extends LfsFactory {
                 locked.unlock();
             }
         } finally {
-            AndroidFileAccess.deleteIfExists(temporary.toPath());
+            if (temporary != null) AndroidFileAccess.deleteIfExists(temporary.toPath());
         }
     }
 
+    private record FileSnapshot(long size, FileTime modified, Object key) {}
+
+    private static FileSnapshot snapshot(File root, File target) throws IOException {
+        if (!isInWorkTree(root, target)) return null;
+        try {
+            BasicFileAttributes attributes = AndroidFileAccess.readAttributes(target.toPath(), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            return attributes.isRegularFile()
+                    ? new FileSnapshot(attributes.size(), attributes.lastModifiedTime(), attributes.fileKey()) : null;
+        } catch (IOException error) {
+            if (!AndroidFileAccess.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
+            throw error;
+        }
+    }
+
+    private static boolean isInWorkTree(File root, File target) throws IOException {
+        return target.toPath().startsWith(root.toPath()) && target.getCanonicalFile().equals(target);
+    }
+
     private static byte[] readWorkTreePointer(File root, File target) throws IOException {
-        long length = target.length();
-        if (length == 0 || length > MAX_POINTER || !target.getCanonicalFile().equals(target)
-                || !target.toPath().startsWith(root.toPath())
+        if (!mightBePointer(target) || !isInWorkTree(root, target)
                 || !AndroidFileAccess.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return new byte[0];
         }
