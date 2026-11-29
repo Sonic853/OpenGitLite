@@ -283,6 +283,7 @@ public class GitLfsTest {
                 return new MockResponse().setResponseCode(200);
             }
             JSONObject verify = new JSONObject(request.getBody().readUtf8());
+            assertEquals("application/vnd.git-lfs+json", request.getHeader("Accept"));
             assertEquals(oid, verify.getString("oid"));
             assertEquals(objects.get(oid).length, verify.getLong("size"));
             lastVerified = oid;

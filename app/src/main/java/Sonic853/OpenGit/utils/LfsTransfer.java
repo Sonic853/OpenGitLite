@@ -127,6 +127,7 @@ final class LfsTransfer {
                 if (upload != null) uploadFile(endpoint, item, upload, pointer);
                 if (verify != null) {
                     try (Response ignored = execute(actionRequest(endpoint, item, verify)
+                            .header("Accept", Protocol.CONTENTTYPE_VND_GIT_LFS_JSON)
                             .post(RequestBody.create(objectSpec(pointer).toString(), LFS_JSON)).build(), endpoint)) {
                         // A successful response completes the server's optional verification step.
                     }
@@ -180,7 +181,7 @@ final class LfsTransfer {
                     .put("transfers", new JSONArray().put("basic")).put("hash_algo", "sha256");
             if (ref != null) body.put("ref", new JSONObject().put("name", ref));
             Request request = withHeaders(endpoint.url(), endpoint.headers())
-                    .header("Accept", "application/vnd.git-lfs+json")
+                    .header("Accept", Protocol.CONTENTTYPE_VND_GIT_LFS_JSON)
                     .post(RequestBody.create(body.toString(), LFS_JSON)).build();
             JSONObject result;
             try (Response response = execute(request, endpoint)) {
