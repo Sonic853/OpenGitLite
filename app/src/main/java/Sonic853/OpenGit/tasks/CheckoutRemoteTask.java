@@ -1,6 +1,7 @@
 package com.Sonic853.OpenGit.tasks;
 
 import android.os.AsyncTask;
+import com.Sonic853.OpenGit.utils.GitUtils;
 import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.CheckoutConflictException;
@@ -34,6 +35,7 @@ public class CheckoutRemoteTask extends AsyncTask<Object, Void, Exception> {
         this.mName = (String) params[1];
         String remote = (String) params[2];
         try {
+            GitUtils.useLfsCheckoutRemote(repository, remote);
             new Git(repository).checkout().setCreateBranch(true).setName(this.mName).setUpstreamMode(CreateBranchCommand.SetupUpstreamMode.TRACK).setStartPoint(remote).call();
             return null;
         } catch (Exception e) {

@@ -80,6 +80,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.regex.PatternSyntaxException;
 import org.eclipse.jgit.api.CreateBranchCommand;
 import org.eclipse.jgit.api.DeleteBranchCommand;
@@ -119,6 +120,7 @@ public class FilesActivity extends UpdatableActivity {
     private Project mProject;
     private Status mStatus;
     private boolean committing;
+    private boolean updatingWorkTree;
 
     public static String getMimeType(String url) {
         String type = null;
@@ -558,6 +560,7 @@ public class FilesActivity extends UpdatableActivity {
                 Toast.makeText(FilesActivity.this, getString(R.string.message_checked_out, name), Toast.LENGTH_SHORT).show();
                 FilesActivity.this.refreshFiles(false);
                 FilesActivity.this.initializeBranches();
+                showLfsCheckoutWarning(repository);
             }
 
             @Override
@@ -598,6 +601,7 @@ public class FilesActivity extends UpdatableActivity {
                             FilesActivity.this.refreshFiles(false);
                             FilesActivity.this.initializeBranches();
                             dialog.dismiss();
+                            showLfsCheckoutWarning(repository);
                         }
 
                         @Override
@@ -617,6 +621,11 @@ public class FilesActivity extends UpdatableActivity {
                 Toast.makeText(this, R.string.error_checkout, Toast.LENGTH_SHORT).show();
             }
         }
+    }
+
+    private void showLfsCheckoutWarning(Repository repository) {
+        String warning = GitUtils.lfsDownloadWarning(repository);
+        if (warning != null) showMessage(getString(R.string.lfs_download_retry_detail, warning), true);
     }
 
     private MaterialDialog showCheckoutInProgressDialog() {
@@ -890,6 +899,9 @@ public class FilesActivity extends UpdatableActivity {
             case R.id.action_delete_branch:
                 optionDeleteBranch();
                 break;
+            case R.id.action_download_lfs:
+                optionDownloadLfs();
+                return true;
             case R.id.action_fetch:
                 optionFetch();
                 break;
@@ -1403,20 +1415,73 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void optionRevert() {
+        Project project = mProject;
         new AppDialog(this)
                 .title(R.string.action_revert)
                 .icon(R.drawable.ic_action_reset)
                 .message(R.string.confirm_revert_all)
                 .negativeButton(R.string.button_cancel)
-                .positiveButton(R.string.button_revert, () -> {
-                    try {
-                        GitUtils.revert(mProject);
-                    } catch (Exception e) {
-                        Log.e("Pocket Git", "", e);
-                    }
-                    refreshFiles(false);
-                })
+                .positiveButton(R.string.button_revert, () -> updateWorkTree(project, R.string.error_update_worktree,
+                        () -> lfsRetryMessage(GitUtils.revert(project))))
                 .show();
+    }
+
+    private void optionDownloadLfs() {
+        if (updatingWorkTree) return;
+        Project project = mProject;
+        String remote;
+        try {
+            remote = GitUtils.lfsDownloadRemote(project);
+        } catch (IOException e) {
+            showMessage(getString(R.string.lfs_download_failed, e.getMessage()), true);
+            return;
+        }
+        CredentialStorage.checkRemoteCredentials(this, project, remote, false, new CredentialStorage.CredentialListener() {
+            @Override public void credentialsSet() {
+                updateWorkTree(project, R.string.lfs_download_failed, () -> {
+                    int count = GitUtils.downloadLfsFiles(project, remote);
+                    return count == 0 ? getString(R.string.lfs_download_nothing) : getString(R.string.lfs_download_finished, count);
+                });
+            }
+
+            @Override public void invalidPrivateKey() {
+                Toast.makeText(FilesActivity.this, R.string.error_key_invalid, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private String lfsRetryMessage(String warning) {
+        return warning == null ? null : getString(R.string.lfs_download_retry_detail, warning);
+    }
+
+    private void updateWorkTree(Project project, int errorMessage, Callable<String> operation) {
+        if (updatingWorkTree || committing || !isCurrentProject(project)) return;
+        updatingWorkTree = true;
+        findViewById(R.id.progress).setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            String result;
+            boolean failed;
+            try {
+                result = operation.call();
+                failed = false;
+            } catch (Exception e) {
+                Log.e("Pocket Git", "", e);
+                result = getString(errorMessage, e.getMessage());
+                failed = true;
+            }
+            String message = result;
+            boolean error = failed;
+            runOnUiThread(() -> {
+                updatingWorkTree = false;
+                if (!isCurrentProject(project)) return;
+                if (message != null) showMessage(message, error);
+                refreshFiles(false);
+            });
+        }, "Update Git work tree").start();
+    }
+
+    private boolean isCurrentProject(Project project) {
+        return !isFinishing() && !isDestroyed() && mProject != null && mProject.getId() == project.getId();
     }
 
     @SuppressLint({"InflateParams"})
@@ -1568,7 +1633,7 @@ public class FilesActivity extends UpdatableActivity {
 
     @SuppressLint({"InflateParams"})
     private void commit() {
-        if (committing) return;
+        if (committing || updatingWorkTree) return;
         String author, email;
         try (Repository repository = GitUtils.getRepository(mProject)) {
             StoredConfig config = repository.getConfig();
@@ -1646,7 +1711,7 @@ public class FilesActivity extends UpdatableActivity {
     }
 
     private void saveCommit(Project project, String message) {
-        if (committing) return;
+        if (committing || updatingWorkTree) return;
         committing = true;
         new Thread(() -> {
             String error = null;
@@ -1754,12 +1819,11 @@ public class FilesActivity extends UpdatableActivity {
                 filesToStage.add(file);
             }
         }
-        try {
-            GitUtils.stageFiles(this.mProject, filesToStage);
-        } catch (Exception e) {
-            Log.e("Pocket Git", "", e);
-        }
-        refreshFiles(false);
+        Project project = mProject;
+        updateWorkTree(project, R.string.error_update_worktree, () -> {
+            GitUtils.stageFiles(project, filesToStage);
+            return null;
+        });
     }
 
     protected void actionRevertFiles() {
@@ -1770,12 +1834,8 @@ public class FilesActivity extends UpdatableActivity {
                 toRevert.add(file);
             }
         }
-        try {
-            GitUtils.revertFiles(this.mProject, toRevert);
-        } catch (Exception e) {
-            Log.e("Pocket Git", "", e);
-        }
-        refreshFiles(false);
+        Project project = mProject;
+        updateWorkTree(project, R.string.error_update_worktree, () -> lfsRetryMessage(GitUtils.revertFiles(project, toRevert)));
     }
 
     protected void actionDeleteFiles() {

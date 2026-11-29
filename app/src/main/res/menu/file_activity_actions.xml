@@ -23,6 +23,7 @@
             <item android:icon="@drawable/ic_action_add_file" android:id="@+id/action_new_file" android:title="@string/action_new_file" app:iconTint="@color/appearance_icon" />
             <item android:icon="@drawable/ic_action_add_folder" android:id="@+id/action_new_folder" android:title="@string/action_new_folder" app:iconTint="@color/appearance_icon" />
             <item android:icon="@drawable/ic_action_sort_files" android:id="@+id/action_sort_files" android:title="@string/action_sort_files" app:iconTint="@color/appearance_icon" />
+            <item android:icon="@drawable/ic_action_fetch" android:id="@+id/action_download_lfs" android:title="@string/action_download_lfs" app:iconTint="@color/appearance_icon" />
         </menu>
     </item>
     <item android:id="@+id/action_stash" android:title="@string/action_stash" app:showAsAction="never">

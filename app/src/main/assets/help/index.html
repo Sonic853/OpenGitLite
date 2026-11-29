@@ -56,6 +56,10 @@
         点<strong>复制签名</strong>，将完整签名粘贴回<strong>密钥验证页</strong>的「签名」栏并提交。如果令牌已过期，请从该页复制新令牌后重新签名。</p>
     <img src="icons/ic_action_save.png" class="actionbar" alt="保存">
     <p>点按<strong>保存</strong>。新添加的远程仓库需要先克隆，才能浏览文件。</p>
+    <p>对于通过 <span class="git">.gitattributes</span> 标记为 Git LFS 的文件，检出时会下载实际内容，
+        暂存时会写入 LFS 指针，推送前会上传所需的 LFS 对象。早期版本留下的指针，或暂时下载失败的文件，
+        可通过<strong>文件… → 下载 LFS 文件</strong>补齐。这个操作只替换与暂存区对应且未修改的指针。
+        对象通过 Git LFS 的 HTTP(S) 接口传输；SSH 仓库可用 <span class="git">git-lfs-authenticate</span> 获取授权。</p>
 
     <h3 id="github">从 GitHub 或 Bitbucket 导入</h3>
     <p>用浏览器打开 GitHub 或 Bitbucket 的仓库主页，使用浏览器的分享功能将链接发送给 OpenGitLite。

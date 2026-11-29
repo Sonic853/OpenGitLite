@@ -57,10 +57,11 @@ public class GitUtils {
 
     public static Repository getRepository(Project project) throws IOException {
         try {
-            return new FileRepositoryBuilder()
+            Repository repository = new FileRepositoryBuilder()
                     .setGitDir(new File(project.getLocalPath(), ".git"))
                     .readEnvironment()
                     .build();
+            return GitLfs.attach(repository, project);
         } catch (IllegalArgumentException invalidConfig) {
             // BaseRepositoryBuilder may report an invalid existing .git/config before opening it.
             throw new IOException(invalidConfig.getMessage(), invalidConfig);
@@ -100,24 +101,47 @@ public class GitUtils {
         GitCommitSigner.configure(repo, key);
     }
 
-    public static void cloneRepository(Project project, ProgressMonitor progress, boolean trustCertificateOnce)
+    public static String cloneRepository(Project project, ProgressMonitor progress, boolean trustCertificateOnce)
             throws GitAPIException {
         CloneCommand clone = Git.cloneRepository()
                 .setURI(project.getUrl())
                 .setDirectory(new File(project.getLocalPath()))
                 .setProgressMonitor(progress);
         configureTransport(project, clone, trustCertificateOnce);
-        clone.call().close();
+        return GitLfs.cloneRepository(clone, project);
     }
 
-    public static void pullRepository(Project project, ProgressMonitor progress, String remote)
+    public static String pullRepository(Project project, ProgressMonitor progress, String remote)
             throws GitAPIException, IOException {
         try (Repository repository = getRepository(project)) {
             applyCommitIdentity(project, repository);
+            GitLfs.useRemote(repository, remote);
             PullCommand pull = Git.wrap(repository).pull().setRemote(remote).setProgressMonitor(progress);
             configureTransport(project, pull, false);
             pull.call();
+            return GitLfs.downloadWarning(repository);
         }
+    }
+
+    public static String lfsDownloadRemote(Project project) throws IOException {
+        try (Repository repository = getRepository(project)) {
+            return GitLfs.downloadRemote(repository);
+        }
+    }
+
+    public static int downloadLfsFiles(Project project, String remote) throws IOException {
+        try (Repository repository = getRepository(project)) {
+            GitLfs.useRemote(repository, remote);
+            return GitLfs.downloadMissingFiles(repository);
+        }
+    }
+
+    public static String lfsDownloadWarning(Repository repository) {
+        return GitLfs.downloadWarning(repository);
+    }
+
+    public static void useLfsCheckoutRemote(Repository repository, String ref) {
+        GitLfs.useCheckoutRemote(repository, ref);
     }
 
     public static void fetchRepository(Project project, ProgressMonitor progress, String remote)
@@ -234,19 +258,21 @@ public class GitUtils {
         }
     }
 
-    public static void revertFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
+    public static String revertFiles(Project project, List<GitFile> files) throws GitAPIException, IOException {
         try (Repository repository = getRepository(project)) {
             CheckoutCommand checkout = Git.wrap(repository).checkout();
             for (GitFile file : files) {
                 checkout.addPath(getFilePattern(project, file.getFile()));
             }
             checkout.call();
+            return GitLfs.downloadWarning(repository);
         }
     }
 
-    public static void revert(Project project) throws GitAPIException, IOException {
+    public static String revert(Project project) throws GitAPIException, IOException {
         try (Repository repository = getRepository(project)) {
             Git.wrap(repository).reset().setRef("HEAD").setMode(ResetCommand.ResetType.HARD).call();
+            return GitLfs.downloadWarning(repository);
         }
     }
 

@@ -2,6 +2,7 @@ package com.Sonic853.OpenGit.tasks;
 
 import android.os.AsyncTask;
 import android.util.Log;
+import com.Sonic853.OpenGit.utils.GitUtils;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.CheckoutConflictException;
 import org.eclipse.jgit.lib.Repository;
@@ -30,6 +31,7 @@ public class CheckoutLocalTask extends AsyncTask<Object, Void, Exception> {
             this.mDisplayName = name.substring(10);
         }
         try {
+            GitUtils.useLfsCheckoutRemote(repository, name);
             new Git(repository).checkout().setName(name).call();
             return null;
         } catch (Exception e) {

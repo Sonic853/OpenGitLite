@@ -1,0 +1,295 @@
+package com.Sonic853.OpenGit.utils;
+
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.Sonic853.OpenGit.data.GitFile;
+import com.Sonic853.OpenGit.data.Project;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Credentials;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import okio.Buffer;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.errors.TransportException;
+import org.eclipse.jgit.lfs.Lfs;
+import org.eclipse.jgit.lfs.LfsPointer;
+import org.eclipse.jgit.lfs.lib.LongObjectId;
+import org.eclipse.jgit.lib.NullProgressMonitor;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.transport.RemoteRefUpdate;
+import org.eclipse.jgit.transport.URIish;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.*;
+
+public class GitLfsTest {
+    private static final NullProgressMonitor PROGRESS = NullProgressMonitor.INSTANCE;
+    private static final String ASSET = "asset.bin";
+    @Rule public final TemporaryFolder temp = new TemporaryFolder(
+            InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir());
+
+    @Test public void lfsObjectsSurviveCloneStagePushPullAndCheckout() throws Exception {
+        byte[] first = payload(1024 * 1024 + 13, 101);
+        byte[] second = payload(2 * 1024 * 1024 + 47, 103);
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, first)) {
+            Project sender = checkout("sender", origin);
+            Project receiver = checkout("receiver", origin);
+            assertNull(GitUtils.cloneRepository(sender, PROGRESS, false));
+            assertNull(GitUtils.cloneRepository(receiver, PROGRESS, false));
+            assertArrayEquals(first, Files.readAllBytes(file(sender, ASSET).toPath()));
+            assertArrayEquals(first, Files.readAllBytes(file(receiver, ASSET).toPath()));
+
+            ObjectId initial;
+            try (Repository repository = GitUtils.getRepository(sender)) {
+                initial = repository.resolve("HEAD");
+                assertTrue(Git.wrap(repository).status().call().isClean());
+                assertNull(repository.getConfig().getString("filter", "lfs", "clean"));
+            }
+            Files.write(file(sender, ASSET).toPath(), second);
+            GitUtils.stageFiles(sender, List.of(new GitFile(file(sender, ASSET), GitFile.MODIFIED)));
+            try (Repository repository = GitUtils.getRepository(sender)) {
+                assertArrayEquals(pointerBytes(pointer(second)), indexed(repository, ASSET));
+                assertArrayEquals(second, Files.readAllBytes(new Lfs(repository).getMediaFile(pointer(second).getOid())));
+            }
+            ObjectId updated = GitUtils.commit(sender, "LFS change");
+            lfs.rejectUploads = true;
+            try {
+                GitUtils.pushRepository(sender, PROGRESS, "origin", false);
+                fail("Git references must not move when the LFS server rejects the object");
+            } catch (TransportException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains("403"));
+            }
+            assertEquals(initial, origin.getRepository().resolve("HEAD"));
+            lfs.rejectUploads = false;
+            var pushed = GitUtils.pushRepository(sender, PROGRESS, "origin", false).iterator().next();
+            assertEquals("Push result", RemoteRefUpdate.Status.OK, pushed.getRemoteUpdate("refs/heads/main").getStatus());
+            assertEquals(updated, origin.getRepository().resolve("HEAD"));
+            assertArrayEquals(second, lfs.objects.get(pointer(second).getOid().name()));
+            assertEquals(pointer(second).getOid().name(), lfs.lastVerified);
+
+            try (Repository repository = GitUtils.getRepository(receiver)) {
+                var config = repository.getConfig();
+                config.setString("lfs", null, "url", "");
+                config.setString("remote", "origin", "lfsurl", "http://127.0.0.1:1/unused");
+                config.setString("remote", "upstream", "url", receiver.getUrl());
+                config.setString("remote", "upstream", "fetch", "+refs/heads/*:refs/remotes/upstream/*");
+                config.setString("remote", "upstream", "lfsurl", lfs.server.url("/test-lfs").toString());
+                config.save();
+            }
+            assertNull(GitUtils.pullRepository(receiver, PROGRESS, "upstream"));
+            assertArrayEquals(second, Files.readAllBytes(file(receiver, ASSET).toPath()));
+            try (Repository repository = GitUtils.getRepository(receiver)) {
+                Git git = Git.wrap(repository);
+                git.checkout().setName(initial.name()).call();
+                assertArrayEquals(first, Files.readAllBytes(file(receiver, ASSET).toPath()));
+                git.checkout().setName("main").call();
+                assertArrayEquals(second, Files.readAllBytes(file(receiver, ASSET).toPath()));
+                assertTrue(git.status().call().isClean());
+            }
+            lfs.assertHealthy();
+        }
+    }
+
+    @Test public void corruptDownloadKeepsPointersAndRetryPreservesLocalEdits() throws Exception {
+        byte[] data = payload(32785, 109);
+        LfsPointer pointer = pointer(data);
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, data)) {
+            lfs.corruptDownloads = true;
+            Project work = checkout("retry", origin);
+            String warning = GitUtils.cloneRepository(work, PROGRESS, false);
+            assertNotNull("The clone must report the failed LFS download", warning);
+            assertTrue(warning, warning.contains("SHA-256"));
+            assertArrayEquals(pointerBytes(pointer), Files.readAllBytes(file(work, ASSET).toPath()));
+            try (Repository repository = GitUtils.getRepository(work)) {
+                assertFalse(Files.exists(new Lfs(repository).getMediaFile(pointer.getOid())));
+            }
+            GitUtils.stageFiles(work, List.of(new GitFile(file(work, ASSET), GitFile.MODIFIED)));
+            try (Repository repository = GitUtils.getRepository(work)) {
+                assertArrayEquals(pointerBytes(pointer), indexed(repository, ASSET));
+            }
+            byte[] edited = "keep the local edit\n".getBytes(UTF_8);
+            Files.write(file(work, "editable.bin").toPath(), edited);
+
+            lfs.corruptDownloads = false;
+            assertEquals(1, GitUtils.downloadLfsFiles(work, GitUtils.lfsDownloadRemote(work)));
+            assertArrayEquals(data, Files.readAllBytes(file(work, ASSET).toPath()));
+            assertArrayEquals(edited, Files.readAllBytes(file(work, "editable.bin").toPath()));
+            assertEquals(0, GitUtils.downloadLfsFiles(work, "origin"));
+            lfs.assertHealthy();
+        }
+    }
+
+    @Test public void sendsRepositoryCredentialsToBatchButNotToAnObjectStore() throws Exception {
+        byte[] data = payload(259, 113);
+        LfsPointer pointer = pointer(data);
+        try (MockWebServer storage = new MockWebServer(); LfsServer lfs = new LfsServer();
+             Git git = Git.init().setDirectory(temp.newFolder("auth")).call()) {
+            storage.start();
+            storage.enqueue(new MockResponse().setBody(new Buffer().write(data)));
+            lfs.objects.put(pointer.getOid().name(), data);
+            lfs.objectStore = storage.url("/signed-object").toString();
+            Repository repository = git.getRepository();
+            String url = lfs.server.url("/repo.git").toString();
+            Project project = new Project(9, "LFS", url, repository.getWorkTree().getPath(),
+                    Project.PASSWORD, "tester", "test-token", "", Project.STATE_CLONED);
+            var transfer = new LfsTransfer(repository, project, "origin", new URIish(url));
+            assertArrayEquals(data, Files.readAllBytes(transfer.download(pointer).toPath()));
+
+            RecordedRequest batch = lfs.server.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(batch);
+            assertEquals("/repo.git/info/lfs/objects/batch", batch.getPath());
+            assertEquals(Credentials.basic("tester", "test-token"), batch.getHeader("Authorization"));
+            RecordedRequest object = storage.takeRequest(5, TimeUnit.SECONDS);
+            assertNotNull(object);
+            assertNull(object.getHeader("Authorization"));
+            assertEquals("object-token", object.getHeader("X-Test-Object"));
+            lfs.assertHealthy();
+        }
+    }
+
+    private Git newOrigin(LfsServer lfs, byte[] bytes) throws Exception {
+        Git origin = Git.init().setBare(true).setInitialBranch("main").setDirectory(temp.newFolder("origin")).call();
+        File seedDirectory = temp.newFolder("seed");
+        LfsPointer pointer = pointer(bytes);
+        lfs.objects.put(pointer.getOid().name(), bytes);
+        try (Git seed = Git.init().setInitialBranch("main").setDirectory(seedDirectory).call()) {
+            Files.write(new File(seedDirectory, ".gitattributes").toPath(), "*.bin filter=lfs diff=lfs merge=lfs -text\n".getBytes(UTF_8));
+            Files.write(new File(seedDirectory, ".lfsconfig").toPath(),
+                    ("[lfs]\n\turl = " + lfs.server.url("/test-lfs") + "\n").getBytes(UTF_8));
+            Files.write(new File(seedDirectory, ASSET).toPath(), pointerBytes(pointer));
+            Files.write(new File(seedDirectory, "editable.bin").toPath(), pointerBytes(pointer));
+            seed.add().addFilepattern(".").call();
+            seed.commit().setAuthor("Tester", "tester@example.invalid").setCommitter("Tester", "tester@example.invalid")
+                    .setMessage("Initial LFS pointer").call();
+            seed.push().setRemote(origin.getRepository().getDirectory().toURI().toString())
+                    .setRefSpecs(new RefSpec("refs/heads/main:refs/heads/main")).call();
+            return origin;
+        } catch (Exception e) {
+            origin.close();
+            throw e;
+        }
+    }
+
+    private Project checkout(String name, Git origin) throws Exception {
+        Project project = new Project(1, name, origin.getRepository().getDirectory().toURI().toString(),
+                temp.newFolder(name).getPath(), Project.NONE, "", "", "", Project.STATE_UNKNOWN);
+        project.overrides.author = "Tester";
+        project.overrides.email = "tester@example.invalid";
+        return project;
+    }
+
+    private static File file(Project project, String name) { return new File(project.getLocalPath(), name); }
+
+    private static byte[] indexed(Repository repository, String name) throws Exception {
+        return repository.open(repository.readDirCache().getEntry(name).getObjectId()).getCachedBytes(1024);
+    }
+
+    private static LfsPointer pointer(byte[] bytes) {
+        byte[] hash = org.eclipse.jgit.lfs.lib.Constants.newMessageDigest().digest(bytes);
+        return new LfsPointer(LongObjectId.fromRaw(hash), bytes.length);
+    }
+
+    private static byte[] pointerBytes(LfsPointer pointer) {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        pointer.encode(output);
+        return output.toByteArray();
+    }
+
+    private static byte[] payload(int size, int seed) {
+        byte[] bytes = new byte[size];
+        new Random(seed).nextBytes(bytes);
+        return bytes;
+    }
+
+    private static final class LfsServer implements AutoCloseable {
+        final MockWebServer server = new MockWebServer();
+        final Map<String, byte[]> objects = new ConcurrentHashMap<>();
+        volatile boolean corruptDownloads;
+        volatile boolean rejectUploads;
+        volatile String lastVerified;
+        volatile String objectStore;
+        volatile Throwable failure;
+
+        LfsServer() throws Exception {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest request) {
+                    try {
+                        return respond(request);
+                    } catch (Exception | AssertionError e) {
+                        failure = e;
+                        return new MockResponse().setResponseCode(500);
+                    }
+                }
+            });
+            server.start();
+        }
+
+        private MockResponse respond(RecordedRequest request) throws Exception {
+            String path = request.getPath();
+            if (path.endsWith("/objects/batch")) {
+                assertEquals("POST", request.getMethod());
+                JSONObject batch = new JSONObject(request.getBody().readUtf8());
+                JSONArray requested = batch.getJSONArray("objects");
+                JSONArray reply = new JSONArray();
+                for (int i = 0; i < requested.length(); i++) {
+                    JSONObject object = requested.getJSONObject(i);
+                    String oid = object.getString("oid");
+                    JSONObject actions = new JSONObject();
+                    if ("download".equals(batch.getString("operation"))) {
+                        assertTrue("Unknown fixture object " + oid, objects.containsKey(oid));
+                        JSONObject download = new JSONObject().put("href", objectStore != null ? objectStore
+                                : server.url("/raw/" + oid).toString());
+                        if (objectStore != null) download.put("header", new JSONObject().put("X-Test-Object", "object-token"));
+                        actions.put("download", download);
+                        object.put("actions", actions);
+                    } else if (rejectUploads) {
+                        object.put("error", new JSONObject().put("code", 403));
+                    } else if (!objects.containsKey(oid)) {
+                        assertEquals("refs/heads/main", batch.getJSONObject("ref").getString("name"));
+                        actions.put("upload", new JSONObject().put("href", server.url("/raw/" + oid).toString()));
+                        actions.put("verify", new JSONObject().put("href", server.url("/verify/" + oid).toString()));
+                        object.put("actions", actions);
+                    }
+                    reply.put(object);
+                }
+                return new MockResponse().setHeader("Content-Type", "application/vnd.git-lfs+json")
+                        .setBody(new JSONObject().put("objects", reply).toString());
+            }
+            String oid = path.substring(path.lastIndexOf('/') + 1);
+            if ("GET".equals(request.getMethod())) {
+                byte[] bytes = objects.get(oid).clone();
+                if (corruptDownloads) bytes[0] ^= 1;
+                return new MockResponse().setBody(new Buffer().write(bytes));
+            }
+            if ("PUT".equals(request.getMethod())) {
+                byte[] uploaded = request.getBody().readByteArray();
+                assertEquals(uploaded.length, Long.parseLong(request.getHeader("Content-Length")));
+                assertEquals(oid, pointer(uploaded).getOid().name());
+                objects.put(oid, uploaded);
+                return new MockResponse().setResponseCode(200);
+            }
+            JSONObject verify = new JSONObject(request.getBody().readUtf8());
+            assertEquals(oid, verify.getString("oid"));
+            assertEquals(objects.get(oid).length, verify.getLong("size"));
+            lastVerified = oid;
+            return new MockResponse().setResponseCode(200);
+        }
+
+        void assertHealthy() { if (failure != null) throw new AssertionError("LFS fixture failed", failure); }
+        @Override public void close() throws Exception { server.close(); }
+    }
+}

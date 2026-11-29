@@ -32,9 +32,9 @@ public class GitClone extends GitService {
         try {
             // Modern CloneCommand cleans up the repository after a failed fetch.
             String approvedUrl = intent.getStringExtra("approved_certificate_url");
-            GitUtils.cloneRepository(mProject, this, approvedUrl != null && approvedUrl.equals(mProject.getUrl()));
+            String lfsWarning = GitUtils.cloneRepository(mProject, this, approvedUrl != null && approvedUrl.equals(mProject.getUrl()));
             updateProjectState("CLONED");
-            finishNotificationSmallMessage(getString(R.string.clone_finished, mProject.getName()), "CLONE_COMPLETED", createProjectPendingIntent(this, mProject.getId()), CHANNEL_FINISHED_ID);
+            finishWithLfsStatus(R.string.clone_finished, "CLONE_COMPLETED", lfsWarning);
         } catch (TransportException e) {
             Log.e("Pocket Git", "", e);
             updateProjectState("FAILED");

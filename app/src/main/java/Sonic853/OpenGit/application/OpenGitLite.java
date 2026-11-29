@@ -8,6 +8,7 @@ import android.os.StrictMode;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.services.GitService;
 import com.Sonic853.OpenGit.utils.Appearance;
+import com.Sonic853.OpenGit.utils.GitLfs;
 import java.util.Locale;
 import org.eclipse.jgit.nls.NLS;
 
@@ -20,6 +21,7 @@ public class OpenGitLite extends Application {
         NLS.setLocale(Locale.SIMPLIFIED_CHINESE);
         // Android has no writable desktop home for JGit's config or SSH host keys.
         System.setProperty("user.home", getFilesDir().getAbsolutePath());
+        GitLfs.register();
         StrictMode.VmPolicy.Builder builder = new StrictMode.VmPolicy.Builder();
         StrictMode.setVmPolicy(builder.build());
         if (Build.VERSION.SDK_INT >= 26) {

@@ -60,6 +60,16 @@ public abstract class GitService extends IntentService implements ProgressMonito
         }
     }
 
+    protected void finishWithLfsStatus(int success, String event, String warning) {
+        PendingIntent open = createProjectPendingIntent(this, mProject.getId());
+        if (warning == null) {
+            finishNotificationSmallMessage(getString(success, mProject.getName()), event, open, CHANNEL_FINISHED_ID);
+        } else {
+            finishNotificationBigMessage(getString(R.string.lfs_download_pending, mProject.getName()),
+                    getString(R.string.lfs_download_retry_detail, warning), event, open, CHANNEL_FINISHED_ID);
+        }
+    }
+
     public void finishNotificationSmallMessage(String message, String type, PendingIntent pendingIntent, String channelId) {
         this.mBuilder.setChannelId(channelId);
         finishNotification(message, pendingIntent, channelId);

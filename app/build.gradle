@@ -52,7 +52,7 @@ android {
     packaging {
         resources {
             excludes += ['META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA',
-                         'META-INF/versions/*/module-info.class']
+                         'META-INF/versions/*/module-info.class', 'OSGI-INF/l10n/plugin.properties']
             pickFirsts += ['about.html', 'plugin.properties']
         }
     }
@@ -109,9 +109,11 @@ dependencies {
     def coilVersion = '3.4.0'
     implementation "io.coil-kt.coil3:coil:$coilVersion"
     implementation "io.coil-kt.coil3:coil-network-okhttp:$coilVersion"
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
     def jgitVersion = '7.8.1.202611041320-r'
     implementation "org.eclipse.jgit:org.eclipse.jgit:$jgitVersion"
+    implementation "org.eclipse.jgit:org.eclipse.jgit.lfs:$jgitVersion"
     implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.jsch:$jgitVersion") {
         exclude group: 'com.jcraft', module: 'jsch'
     }
@@ -120,4 +122,5 @@ dependencies {
     implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
 
     androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
 }

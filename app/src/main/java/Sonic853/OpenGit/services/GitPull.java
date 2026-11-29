@@ -21,8 +21,8 @@ public class GitPull extends GitService {
             return;
         }
         try {
-            GitUtils.pullRepository(this.mProject, this, remote);
-            finishNotificationSmallMessage(getString(R.string.pull_finished, mProject.getName()), "PULL_COMPLETED", createProjectPendingIntent(this, mProject.getId()), CHANNEL_FINISHED_ID);
+            String lfsWarning = GitUtils.pullRepository(this.mProject, this, remote);
+            finishWithLfsStatus(R.string.pull_finished, "PULL_COMPLETED", lfsWarning);
         } catch (TransportException e) {
             Log.e("Pocket Git", "", e);
             finishNotificationBigMessage(getString(R.string.pull_project_failed, mProject.getName()), e.getMessage(), "PULL_COMPLETED", createProjectPendingIntent(this, mProject.getId()), CHANNEL_ERROR_ID);
