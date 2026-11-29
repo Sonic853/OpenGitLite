@@ -1,4 +1,7 @@
 # OpenGitLite
+<img width="360" height="640" alt="Screenshot_20261129-154955" src="https://github.com/user-attachments/assets/7df527a8-a7a2-4429-a16f-42be47566a11" />
+<img width="360" height="640" alt="Screenshot_20261129-154403" src="https://github.com/user-attachments/assets/cf815964-7413-4a4a-8e58-2138aa9c0153" />
+
 
 OpenGitLite 是独立的 Android Git 客户端。保留Roboto 字体和自定义对话框。仓库和工作区、提交历史与差异、逐行追溯、分支与远程仓库管理、设置、Git 操作通知及[离线帮助](app/src/main/assets/help/index.html)均提供简体中文。提交说明、引用名称及服务器返回的诊断保留原文。原界面汉化：Sonic853。
 
