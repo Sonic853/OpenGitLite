@@ -33,6 +33,7 @@ import com.Sonic853.OpenGit.database.ProjectsDataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
@@ -505,7 +506,7 @@ public class GitLfsTest {
             String url = lfs.server.url("/repo.git").toString();
             Project project = new Project(9, "LFS", url, repository.getWorkTree().getPath(),
                     Project.PASSWORD, "tester", "test-token", "", Project.STATE_CLONED);
-            var transfer = new LfsTransfer(repository, project, "origin", new URIish(url));
+            var transfer = new LfsTransfer(repository, project, "origin", new URIish(url), NetworkProxy.current());
             assertArrayEquals(data, Files.readAllBytes(transfer.download(pointer).toPath()));
 
             RecordedRequest batch = lfs.server.takeRequest(5, TimeUnit.SECONDS);
@@ -517,6 +518,37 @@ public class GitLfsTest {
             assertNull(object.getHeader("Authorization"));
             assertEquals("object-token", object.getHeader("X-Test-Object"));
             lfs.assertHealthy();
+        }
+    }
+
+    @Test public void routesLfsBatchAndObjectsThroughTheConfiguredProxy() throws Exception {
+        byte[] data = payload(5120, 117);
+        LfsPointer pointer = pointer(data);
+        Context app = instrumentation.getTargetContext();
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
+        String previous = prefs.getString(NetworkProxy.KEY, null);
+        try (LfsServer proxy = new LfsServer(); Git origin = newOrigin(proxy, data)) {
+            Project work = checkout("lfs-proxy", origin, true);
+            new NetworkProxy(NetworkProxy.Mode.HTTP, proxy.server.url("/").host(), proxy.server.getPort()).save(app);
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            try (Repository repository = GitUtils.getRepository(work)) {
+                repository.getConfig().setString("lfs", null, "url", "http://lfs-proxy.invalid/test-lfs");
+                repository.getConfig().save();
+            }
+            proxy.objectStore = "http://objects-proxy.invalid/raw/" + pointer.getOid().name();
+            File asset = file(work, ASSET);
+            try {
+                GitUtils.downloadLfsFile(work, GitUtils.pendingLfsFile(work, asset), "origin");
+            } finally {
+                proxy.assertHealthy();
+            }
+            assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+            assertTrue(proxy.server.takeRequest(5, TimeUnit.SECONDS).getRequestLine()
+                    .startsWith("POST http://lfs-proxy.invalid/test-lfs/objects/batch "));
+            assertTrue(proxy.server.takeRequest(5, TimeUnit.SECONDS).getRequestLine()
+                    .startsWith("GET " + proxy.objectStore + " "));
+        } finally {
+            prefs.edit().putString(NetworkProxy.KEY, previous).apply();
         }
     }
 
@@ -604,7 +636,8 @@ public class GitLfsTest {
         }
 
         private MockResponse respond(RecordedRequest request) throws Exception {
-            String path = request.getPath();
+            String target = request.getRequestLine().split(" ", 3)[1];
+            String path = URI.create(target).getPath();
             if (path.endsWith("/objects/batch")) {
                 assertEquals("POST", request.getMethod());
                 JSONObject batch = new JSONObject(request.getBody().readUtf8());

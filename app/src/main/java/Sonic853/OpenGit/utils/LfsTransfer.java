@@ -63,12 +63,16 @@ final class LfsTransfer {
     private final Project project;
     private final String remote;
     private final URIish gitUrl;
+    private final NetworkProxy proxy;
+    private final OkHttpClient http;
 
-    LfsTransfer(Repository repository, Project project, String remote, URIish gitUrl) {
+    LfsTransfer(Repository repository, Project project, String remote, URIish gitUrl, NetworkProxy proxy) {
         this.repository = repository;
         this.project = project;
         this.remote = remote;
         this.gitUrl = gitUrl;
+        this.proxy = proxy;
+        http = proxy.configure(HTTP);
     }
 
     static URIish fetchUrl(Repository repository, String remote) throws IOException {
@@ -356,7 +360,7 @@ final class LfsTransfer {
 
     private JSONObject sshEndpoint(String operation) throws IOException {
         boolean authorized = GitUtils.usesProjectAuthentication(project, gitUrl);
-        ProjectSshSessionFactory factory = new ProjectSshSessionFactory(authorized ? project : null);
+        ProjectSshSessionFactory factory = new ProjectSshSessionFactory(authorized ? project : null, proxy);
         UsernamePasswordCredentialsProvider credentials = null;
         if (authorized && project.getAuthentication() == Project.PASSWORD) {
             String password = CredentialStorage.getPassword(project);
@@ -461,7 +465,7 @@ final class LfsTransfer {
 
     private Response execute(Request request, Endpoint endpoint) throws IOException {
         for (int redirects = 0; redirects <= 5; redirects++) {
-            Response response = HTTP.newCall(request).execute();
+            Response response = http.newCall(request).execute();
             if (response.isSuccessful()) return response;
             int status = response.code();
             String location = response.header("Location");

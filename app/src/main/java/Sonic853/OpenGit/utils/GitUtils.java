@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
+import java.net.Proxy;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +32,7 @@ import org.eclipse.jgit.api.ResetCommand;
 import org.eclipse.jgit.api.RmCommand;
 import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.api.errors.JGitInternalException;
 import org.eclipse.jgit.diff.DiffEntry;
 import org.eclipse.jgit.diff.DiffFormatter;
 import org.eclipse.jgit.lib.ObjectId;
@@ -111,8 +113,9 @@ public class GitUtils {
                 .setURI(project.getUrl())
                 .setDirectory(new File(project.getLocalPath()))
                 .setProgressMonitor(progress);
-        configureTransport(project, clone, trustCertificateOnce);
-        return GitLfs.cloneRepository(clone, project);
+        NetworkProxy proxy = NetworkProxy.current();
+        configureTransport(project, clone, trustCertificateOnce, proxy);
+        return GitLfs.cloneRepository(clone, project, proxy);
     }
 
     public static String pullRepository(Project project, ProgressMonitor progress, String remote)
@@ -121,7 +124,7 @@ public class GitUtils {
             applyCommitIdentity(project, repository);
             GitLfs.useRemote(repository, remote);
             PullCommand pull = Git.wrap(repository).pull().setRemote(remote).setProgressMonitor(progress);
-            configureTransport(project, pull, false);
+            configureTransport(project, pull, false, GitLfs.proxy(repository));
             pull.call();
             return GitLfs.downloadWarning(repository);
         }
@@ -185,7 +188,7 @@ public class GitUtils {
             throws GitAPIException, IOException {
         try (Repository repository = getRepository(project)) {
             FetchCommand fetch = Git.wrap(repository).fetch().setRemote(remote).setProgressMonitor(progress);
-            configureTransport(project, fetch, false);
+            configureTransport(project, fetch, false, GitLfs.proxy(repository));
             fetch.call();
         }
     }
@@ -197,12 +200,13 @@ public class GitUtils {
             if (pushTags) {
                 push.setPushTags();
             }
-            configureTransport(project, push, false);
+            configureTransport(project, push, false, GitLfs.proxy(repository));
             return push.call();
         }
     }
 
-    private static void configureTransport(Project project, TransportCommand<?, ?> command, boolean trustCertificateOnce) {
+    private static void configureTransport(Project project, TransportCommand<?, ?> command, boolean trustCertificateOnce,
+            NetworkProxy proxy) {
         command.setTransportConfigCallback(transport -> {
             boolean authenticated = usesProjectAuthentication(project, transport.getURI());
             if (authenticated && project.getAuthentication() == Project.PASSWORD) {
@@ -211,16 +215,30 @@ public class GitUtils {
                         CredentialStorage.getUsername(project), password == null ? "" : password));
             }
             if (transport instanceof SshTransport ssh) {
-                ssh.setSshSessionFactory(new ProjectSshSessionFactory(authenticated ? project : null));
-            } else if ((authenticated || trustCertificateOnce) && transport instanceof TransportHttp http) {
-                try {
-                    URL approved = new URL(project.getUrl());
-                    http.setHttpConnectionFactory(new ProjectHttpConnectionFactory(approved, authenticated, trustCertificateOnce));
-                } catch (MalformedURLException ignored) {
-                    // A Git remote alias has no explicit HTTPS origin to approve.
-                }
+                ssh.setSshSessionFactory(new ProjectSshSessionFactory(authenticated ? project : null, proxy));
+            } else if (transport instanceof TransportHttp http) {
+                configureHttp(project, http, authenticated, trustCertificateOnce, proxy.httpProxy());
+            } else if (proxy.mode().isManual() && transport.getURI().getHost() != null
+                    && !"file".equalsIgnoreCase(transport.getURI().getScheme())) {
+                throw new JGitInternalException("使用应用代理时，请选择 HTTP(S) 或 SSH 仓库地址");
             }
         });
+    }
+
+    private static void configureHttp(Project project, TransportHttp transport, boolean authenticated,
+            boolean trustCertificateOnce, Proxy proxy) {
+        URL origin = null;
+        if (authenticated || trustCertificateOnce) {
+            try {
+                origin = new URL(project.getUrl());
+            } catch (MalformedURLException ignored) {
+                // A Git remote alias has no explicit HTTPS origin to approve.
+            }
+        }
+        if (origin != null || proxy != null) {
+            transport.setHttpConnectionFactory(new ProjectHttpConnectionFactory(origin, authenticated,
+                    trustCertificateOnce, proxy));
+        }
     }
 
     static boolean usesProjectAuthentication(Project project, URIish target) {

@@ -10,13 +10,28 @@ import android.preference.Preference;
 import android.preference.PreferenceFragment;
 import android.preference.PreferenceGroup;
 import android.preference.PreferenceManager;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.Spinner;
 import android.widget.Toast;
 import com.Sonic853.OpenGit.R;
 import com.Sonic853.OpenGit.data.LocalCredential;
 import com.Sonic853.OpenGit.database.ProjectsDataSource;
+import com.Sonic853.OpenGit.dialogs.AppDialog;
 import com.Sonic853.OpenGit.utils.Appearance;
 import com.Sonic853.OpenGit.utils.LfsDownloadSettings;
+import com.Sonic853.OpenGit.utils.NetworkProxy;
+import com.Sonic853.OpenGit.utils.NetworkProxy.Mode;
+import com.afollestad.materialdialogs.MaterialDialog;
+import com.afollestad.materialdialogs.WhichButton;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
+import static com.afollestad.materialdialogs.actions.DialogActionExtKt.setActionButtonEnabled;
 
 public class PreferencesFragment extends PreferenceFragment implements SharedPreferences.OnSharedPreferenceChangeListener {
     @Override
@@ -24,6 +39,10 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
         super.onCreate(savedInstanceState);
         addPreferencesFromResource(R.xml.preferences);
         initSummary(getPreferenceScreen());
+        findPreference(NetworkProxy.KEY).setOnPreferenceClickListener(pref -> {
+            showProxySettings();
+            return true;
+        });
         findPreference(LfsDownloadSettings.THRESHOLD_MB).setOnPreferenceChangeListener((pref, value) -> {
             try {
                 LfsDownloadSettings.parseThresholdMb((String) value);
@@ -64,6 +83,66 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
     public void onResume() {
         super.onResume();
         refreshCredentials();
+    }
+
+    private void showProxySettings() {
+        android.app.Activity activity = getActivity();
+        View form = activity.getLayoutInflater().inflate(R.layout.dialog_proxy, activity.findViewById(android.R.id.content), false);
+        Spinner type = form.findViewById(R.id.proxy_type);
+        View endpoint = form.findViewById(R.id.proxy_endpoint);
+        EditText host = form.findViewById(R.id.proxy_host);
+        EditText port = form.findViewById(R.id.proxy_port);
+        List<Mode> modes = new ArrayList<>();
+        List<CharSequence> labels = new ArrayList<>();
+        for (Mode mode : Mode.values()) {
+            if (mode.isAvailable()) {
+                modes.add(mode);
+                labels.add(getText(mode.label()));
+            }
+        }
+        ArrayAdapter<CharSequence> adapter = new ArrayAdapter<>(activity, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        type.setAdapter(adapter);
+        NetworkProxy current = NetworkProxy.current();
+        type.setSelection(modes.indexOf(current.mode()));
+        host.setText(current.host());
+        if (current.mode().isManual()) port.setText(Integer.toString(current.port()));
+
+        Supplier<NetworkProxy> input = () -> {
+            int index = type.getSelectedItemPosition();
+            if (index < 0) return null;
+            Mode mode = modes.get(index);
+            try {
+                int number = mode.isManual() ? Integer.parseInt(port.getText().toString().trim()) : 0;
+                return new NetworkProxy(mode, host.getText().toString(), number);
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        };
+        MaterialDialog dialog = new AppDialog(activity).title(R.string.pref_proxy)
+                .customView(form, true)
+                .negativeButton(R.string.button_cancel)
+                .positiveButton(R.string.button_save, () -> {
+                    NetworkProxy selected = input.get();
+                    if (selected != null) selected.save(activity);
+                }).show();
+        Runnable refresh = () -> {
+            int index = type.getSelectedItemPosition();
+            endpoint.setVisibility(index >= 0 && modes.get(index).isManual() ? View.VISIBLE : View.GONE);
+            setActionButtonEnabled(dialog, WhichButton.POSITIVE, input.get() != null);
+        };
+        type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View row, int position, long id) { refresh.run(); }
+            @Override public void onNothingSelected(AdapterView<?> parent) { refresh.run(); }
+        });
+        TextWatcher watcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { refresh.run(); }
+        };
+        host.addTextChangedListener(watcher);
+        port.addTextChangedListener(watcher);
+        refresh.run();
     }
 
     private void refreshCredentials() {
@@ -110,7 +189,12 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
     }
 
     private void updatePrefSummary(Preference p) {
-        if (p instanceof EditTextPreference field) {
+        if (p == null) return;
+        if (NetworkProxy.KEY.equals(p.getKey())) {
+            NetworkProxy proxy = NetworkProxy.current();
+            CharSequence mode = getText(proxy.mode().label());
+            p.setSummary(proxy.mode().isManual() ? getString(R.string.proxy_summary, mode, proxy.authority()) : mode);
+        } else if (p instanceof EditTextPreference field) {
             if (LfsDownloadSettings.THRESHOLD_MB.equals(p.getKey())) {
                 p.setSummary(getString(R.string.pref_lfs_download_threshold_summary,
                         LfsDownloadSettings.getThresholdMb(getActivity())));
@@ -120,7 +204,7 @@ public class PreferencesFragment extends PreferenceFragment implements SharedPre
         } else if (p instanceof ListPreference listPreference) {
             p.setSummary(listPreference.getEntry());
         }
-        if (p != null && p.getKey().equals("pref_default_directory")) {
+        if ("pref_default_directory".equals(p.getKey())) {
             String sdcard = Environment.getExternalStorageDirectory().getAbsolutePath();
             String localPath = PreferenceManager.getDefaultSharedPreferences(getActivity()).getString("pref_default_directory", sdcard + "/Git");
             p.setSummary(localPath);

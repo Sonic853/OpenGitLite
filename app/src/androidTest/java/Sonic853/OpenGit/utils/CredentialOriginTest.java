@@ -18,7 +18,7 @@ public class CredentialOriginTest {
                 "https://other.invalid/repo", "https://personal@example.invalid/repo", "git@example.invalid:repo"}) {
             assertFalse(other, GitUtils.usesProjectAuthentication(project, new URIish(other)));
         }
-        ProjectHttpConnectionFactory connections = new ProjectHttpConnectionFactory(new URL(project.getUrl()), true, false);
+        ProjectHttpConnectionFactory connections = new ProjectHttpConnectionFactory(new URL(project.getUrl()), true, false, null);
         URL redirect = new URL("https://example.invalid:444/repo/info/refs");
         assertThrows(IOException.class, () -> connections.create(redirect, Proxy.NO_PROXY));
         assertThrows(IOException.class, () -> connections.create(redirect));

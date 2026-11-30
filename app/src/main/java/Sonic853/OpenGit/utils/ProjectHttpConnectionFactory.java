@@ -12,14 +12,17 @@ final class ProjectHttpConnectionFactory extends JDKHttpConnectionFactory {
     private final URL origin;
     private final boolean restrictOrigin;
     private final boolean trustOnce;
+    private final Proxy proxy;
 
-    ProjectHttpConnectionFactory(URL origin, boolean restrictOrigin, boolean trustOnce) {
+    ProjectHttpConnectionFactory(URL origin, boolean restrictOrigin, boolean trustOnce, Proxy proxy) {
         this.origin = origin;
         this.restrictOrigin = restrictOrigin;
         this.trustOnce = trustOnce;
+        this.proxy = proxy;
     }
 
     private boolean sameOrigin(URL url) {
+        if (origin == null) return false;
         int port = url.getPort() < 0 ? url.getDefaultPort() : url.getPort();
         int originPort = origin.getPort() < 0 ? origin.getDefaultPort() : origin.getPort();
         return url.getProtocol().equalsIgnoreCase(origin.getProtocol())
@@ -33,13 +36,13 @@ final class ProjectHttpConnectionFactory extends JDKHttpConnectionFactory {
     @Override
     public HttpConnection create(URL url) throws IOException {
         checkOrigin(url);
-        return super.create(url);
+        return proxy == null ? super.create(url) : super.create(url, proxy);
     }
 
     @Override
-    public HttpConnection create(URL url, Proxy proxy) throws IOException {
+    public HttpConnection create(URL url, Proxy systemProxy) throws IOException {
         checkOrigin(url);
-        return super.create(url, proxy);
+        return super.create(url, proxy == null ? systemProxy : proxy);
     }
 
     @Override

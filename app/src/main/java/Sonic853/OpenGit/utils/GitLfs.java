@@ -94,12 +94,16 @@ public final class GitLfs extends LfsFactory {
     }
 
     static Repository attach(Repository repository, Project project) {
-        REPOSITORIES.put(repository, new Context(project));
+        REPOSITORIES.put(repository, new Context(project, NetworkProxy.current()));
         return repository;
     }
 
-    static String cloneRepository(CloneCommand clone, Project project) throws GitAPIException {
-        Context context = new Context(project);
+    static NetworkProxy proxy(Repository repository) {
+        return REPOSITORIES.get(repository).proxy;
+    }
+
+    static String cloneRepository(CloneCommand clone, Project project, NetworkProxy proxy) throws GitAPIException {
+        Context context = new Context(project, proxy);
         context.remote = Constants.DEFAULT_REMOTE_NAME;
         CLONING.set(context);
         try (Git ignored = clone.call()) {
@@ -193,19 +197,23 @@ public final class GitLfs extends LfsFactory {
 
     @Override public PrePushHook getPrePushHook(Repository repository, PrintStream output, PrintStream error) {
         Context context = REPOSITORIES.get(repository);
-        return context != null && isEnabled(repository) ? new UploadHook(repository, output, error, context.project) : null;
+        return context != null && isEnabled(repository) ? new UploadHook(repository, output, error, context) : null;
     }
 
     private static final class Context {
         final Project project;
+        final NetworkProxy proxy;
         String remote;
         String warning;
 
-        Context(Project project) { this.project = project; }
+        Context(Project project, NetworkProxy proxy) {
+            this.project = project;
+            this.proxy = proxy;
+        }
 
         LfsTransfer transfer(Repository repository) throws IOException {
             String name = remote != null ? remote : downloadRemote(repository);
-            return new LfsTransfer(repository, project, name, LfsTransfer.fetchUrl(repository, name));
+            return new LfsTransfer(repository, project, name, LfsTransfer.fetchUrl(repository, name), proxy);
         }
     }
 
@@ -566,12 +574,12 @@ public final class GitLfs extends LfsFactory {
     }
 
     private static final class UploadHook extends PrePushHook {
-        private final Project project;
+        private final Context context;
         private Collection<RemoteRefUpdate> refs;
 
-        UploadHook(Repository repository, PrintStream output, PrintStream error, Project project) {
+        UploadHook(Repository repository, PrintStream output, PrintStream error, Context context) {
             super(repository, output, error);
-            this.project = project;
+            this.context = context;
         }
 
         @Override public void setRefs(Collection<RemoteRefUpdate> refs) { this.refs = refs; }
@@ -585,7 +593,7 @@ public final class GitLfs extends LfsFactory {
             } catch (URISyntaxException invalid) {
                 throw new IOException("Git LFS 远程地址无效", invalid);
             }
-            LfsTransfer transfer = new LfsTransfer(repository, project, getRemoteName(), url);
+            LfsTransfer transfer = new LfsTransfer(repository, context.project, getRemoteName(), url, context.proxy);
             for (RemoteRefUpdate ref : refs) {
                 if (!ref.isDelete()) transfer.upload(newPointers(repository, ref), ref.getRemoteName());
             }

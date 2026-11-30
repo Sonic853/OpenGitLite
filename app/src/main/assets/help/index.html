@@ -63,6 +63,9 @@
     <p>在<strong>仓库设置</strong>中开启<strong>按需下载 Git LFS 文件</strong>后，检出时会使用已有的本地缓存，其余文件暂时保留指针。
         点按指针文件时只下载该文件。<strong>设置 → Git LFS → LFS 文件自动下载阈值（MB）</strong>对所有仓库生效，
         默认 50 MB（1 MB 按 1,048,576 字节换算）。打开未缓存且超过阈值的文件时，会先显示大小并询问是否下载。</p>
+    <p><strong>设置 → 网络 → 代理</strong>可选择跟随系统、直连，或填写免认证的 HTTP / SOCKS5 代理主机和端口。
+        SOCKS5 需要 Android 7.0 或更新版本。手动代理用于 Git HTTP(S)、SSH、Git LFS 和 Gravatar；
+        使用 HTTP 代理访问 SSH 时，代理服务器需要允许 CONNECT。手动代理下请使用 HTTP(S) 或 SSH 仓库地址。</p>
 
     <h3 id="github">从 GitHub 或 Bitbucket 导入</h3>
     <p>用浏览器打开 GitHub 或 Bitbucket 的仓库主页，使用浏览器的分享功能将链接发送给 OpenGitLite。

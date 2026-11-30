@@ -21,9 +21,11 @@ import com.Sonic853.OpenGit.data.Project;
 final class ProjectSshSessionFactory extends JschConfigSessionFactory {
     private static HostKeyRepository hostKeys;
     private final Project project;
+    private final NetworkProxy proxy;
 
-    ProjectSshSessionFactory(Project project) {
+    ProjectSshSessionFactory(Project project, NetworkProxy proxy) {
         this.project = project;
+        this.proxy = proxy;
     }
 
     @Override
@@ -79,6 +81,7 @@ final class ProjectSshSessionFactory extends JschConfigSessionFactory {
 
     @Override
     protected void configure(OpenSshConfig.Host host, Session session) {
+        session.setProxy(proxy.newSshProxy());
         String address = session.getHostKeyAlias();
         if (address == null) {
             address = session.getPort() == 22 ? session.getHost()
