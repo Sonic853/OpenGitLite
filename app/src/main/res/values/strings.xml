@@ -315,9 +315,10 @@
     <string name="lfs_download_open_confirm">“%1$s”大小为 %2$s。要下载并打开吗？</string>
     <string name="lfs_release_selected_confirm">将所选的未修改且已提交的 LFS 文件恢复为指针，释放工作区占用。</string>
     <string name="lfs_release_all_confirm">将当前仓库工作区内所有未修改且已提交的 LFS 文件恢复为指针，含子目录。</string>
-    <string name="lfs_release_clean_cache">同时清理本地对象缓存（仅清理能从远程仓库重新下载的对象）</string>
+    <string name="lfs_release_clean_cache">同时清理本地对象缓存</string>
+    <string name="lfs_release_skip_remote_check">忽略远程仓库检测</string>
     <string name="lfs_release_finished">已将 %1$d 个 LFS 文件恢复为指针</string>
-    <string name="lfs_release_cache_finished">已将 %1$d 个 LFS 文件恢复为指针；清理 %2$d 个缓存对象，保留 %3$d 个未能确认可恢复的缓存对象</string>
+    <string name="lfs_release_cache_finished">已将 %1$d 个 LFS 文件恢复为指针；清理 %2$d 个缓存对象，保留 %3$d 个缓存对象</string>
     <string name="lfs_release_nothing">没有可释放的 LFS 文件或缓存</string>
     <string name="lfs_release_failed">无法释放 LFS 文件：%1$s</string>
     <string name="error_update_worktree">无法更新工作区：%1$s</string>

@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URISyntaxException;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Collection;
@@ -138,7 +139,7 @@ final class LfsTransfer {
                     JSONObject download = action(item, Protocol.OPERATION_DOWNLOAD);
                     File local = cachedFile(repository, pointer);
                     if (download != null && local != null && canReadObject(endpoint, item, download, pointer, local)
-                            && deleteCachedObject(pointer)) {
+                            && deleteCachedObject(repository, pointer)) {
                         cleaned++;
                     }
                 }
@@ -169,13 +170,21 @@ final class LfsTransfer {
         }
     }
 
-    private boolean deleteCachedObject(LfsPointer pointer) throws IOException {
+    static boolean deleteCachedObject(Repository repository, LfsPointer pointer) {
         File object = cachedFile(repository, pointer);
         if (object == null) return false;
-        File gitDir = repository.getDirectory();
-        File location = new File(gitDir.getCanonicalFile(), gitDir.toPath().relativize(object.toPath()).toString());
-        // A symlinked LFS cache may be shared by other repositories.
-        return location.equals(location.getCanonicalFile()) && AndroidFileAccess.deleteIfExists(location.toPath());
+        Path gitDir = repository.getDirectory().toPath().toAbsolutePath();
+        Path location = object.toPath().toAbsolutePath();
+        if (!location.getParent().startsWith(gitDir)) return false;
+        // A linked cache may be shared. Check the directories themselves; older Android versions cache canonical paths.
+        for (Path dir = location.getParent(); !dir.equals(gitDir); dir = dir.getParent()) {
+            if (dir.endsWith("..") || !AndroidFileAccess.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return false;
+        }
+        try {
+            return AndroidFileAccess.deleteIfExists(location);
+        } catch (IOException unavailable) {
+            return false;
+        }
     }
 
     private static File cacheObject(Repository repository, LfsPointer pointer, InputStream content) throws IOException {

@@ -177,16 +177,25 @@ public class GitUtils {
     }
 
     public static ReleaseResult releaseLfsFiles(Project project, List<File> files, String cleanupRemote) throws IOException {
+        return releaseLfsFiles(project, files, cleanupRemote, false);
+    }
+
+    public static ReleaseResult releaseLfsFiles(Project project, List<File> files, String cleanupRemote,
+            boolean skipRemoteCheck) throws IOException {
         Set<String> paths = new HashSet<>();
         for (File file : files) paths.add(getFilePattern(project, file));
         try (Repository repository = getRepository(project)) {
-            return GitLfs.releaseFiles(repository, paths, cleanupRemote);
+            return GitLfs.releaseFiles(repository, paths, cleanupRemote, skipRemoteCheck);
         }
     }
 
     public static ReleaseResult releaseAllLfsFiles(Project project, String cleanupRemote) throws IOException {
+        return releaseAllLfsFiles(project, cleanupRemote, false);
+    }
+
+    public static ReleaseResult releaseAllLfsFiles(Project project, String cleanupRemote, boolean skipRemoteCheck) throws IOException {
         try (Repository repository = getRepository(project)) {
-            return GitLfs.releaseFiles(repository, null, cleanupRemote);
+            return GitLfs.releaseFiles(repository, null, cleanupRemote, skipRemoteCheck);
         }
     }
 

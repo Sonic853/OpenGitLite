@@ -436,7 +436,8 @@ public final class GitLfs extends LfsFactory {
 
     public record ReleaseResult(int files, int cleanedObjects, int keptObjects) {}
 
-    static ReleaseResult releaseFiles(Repository repository, Set<String> paths, String cleanupRemote) throws IOException {
+    static ReleaseResult releaseFiles(Repository repository, Set<String> paths, String cleanupRemote,
+            boolean skipRemoteCheck) throws IOException {
         if (!LfsFactory.getInstance().isEnabled(repository)) return new ReleaseResult(0, 0, 0);
         ObjectId head = repository.resolve(Constants.HEAD);
         if (head == null) return new ReleaseResult(0, 0, 0);
@@ -470,13 +471,17 @@ public final class GitLfs extends LfsFactory {
                                     && isLfsPath(repository, path))) continue;
                     count++;
                 }
-                if (cleanupRemote != null && LfsTransfer.cachedFile(repository, file.pointer()) != null) {
+                if ((cleanupRemote != null || skipRemoteCheck) && LfsTransfer.cachedFile(repository, file.pointer()) != null) {
                     cleanup.add(file.pointer());
                 }
             }
         }
         int cleaned = 0;
-        if (!cleanup.isEmpty()) {
+        if (skipRemoteCheck) {
+            for (LfsPointer pointer : cleanup) {
+                if (LfsTransfer.deleteCachedObject(repository, pointer)) cleaned++;
+            }
+        } else if (!cleanup.isEmpty()) {
             useRemote(repository, cleanupRemote);
             try {
                 cleaned = REPOSITORIES.get(repository).transfer(repository).cleanCachedObjects(cleanup);

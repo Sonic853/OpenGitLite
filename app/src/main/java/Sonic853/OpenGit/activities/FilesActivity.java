@@ -1543,32 +1543,39 @@ public class FilesActivity extends UpdatableActivity {
         TextView details = form.findViewById(R.id.lfs_release_message);
         details.setText(all ? R.string.lfs_release_all_confirm : R.string.lfs_release_selected_confirm);
         CheckBox cleanCache = form.findViewById(R.id.check_lfs_clean_cache);
+        CheckBox skipRemoteCheck = form.findViewById(R.id.check_lfs_skip_remote_check);
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
         cleanCache.setChecked(preferences.getBoolean(PREF_LFS_RELEASE_CLEAN_CACHE, false));
-        new AppDialog(this).title(title).customView(form, false)
+        skipRemoteCheck.setEnabled(cleanCache.isChecked());
+        cleanCache.setOnCheckedChangeListener((button, checked) -> {
+            skipRemoteCheck.setEnabled(checked);
+            if (!checked) skipRemoteCheck.setChecked(false);
+        });
+        new AppDialog(this).title(title).customView(form, true)
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.button_release, () -> {
                     boolean cleanup = cleanCache.isChecked();
+                    boolean skipCheck = cleanup && skipRemoteCheck.isChecked();
                     preferences.edit().putBoolean(PREF_LFS_RELEASE_CLEAN_CACHE, cleanup).apply();
-                    if (!cleanup) {
-                        releaseLfs(project, files, null);
+                    if (!cleanup || skipCheck) {
+                        releaseLfs(project, files, null, skipCheck);
                         return;
                     }
                     runWorkTreeOperation(project, R.string.lfs_release_failed, () -> GitUtils.lfsDownloadRemotes(project),
                             remotes -> chooseLfsRemote(remotes, title, R.string.button_release, null,
-                                    remote -> withLfsCredentials(project, remote, () -> releaseLfs(project, files, remote))),
+                                    remote -> withLfsCredentials(project, remote, () -> releaseLfs(project, files, remote, false))),
                             false);
                 }).show();
     }
 
-    private void releaseLfs(Project project, List<File> files, String cleanupRemote) {
+    private void releaseLfs(Project project, List<File> files, String cleanupRemote, boolean skipRemoteCheck) {
         updateWorkTree(project, R.string.lfs_release_failed, () -> {
-            ReleaseResult result = files == null ? GitUtils.releaseAllLfsFiles(project, cleanupRemote)
-                    : GitUtils.releaseLfsFiles(project, files, cleanupRemote);
+            ReleaseResult result = files == null ? GitUtils.releaseAllLfsFiles(project, cleanupRemote, skipRemoteCheck)
+                    : GitUtils.releaseLfsFiles(project, files, cleanupRemote, skipRemoteCheck);
             if (result.files() == 0 && result.cleanedObjects() == 0 && result.keptObjects() == 0) {
                 return getString(R.string.lfs_release_nothing);
             }
-            if (cleanupRemote == null) return getString(R.string.lfs_release_finished, result.files());
+            if (cleanupRemote == null && !skipRemoteCheck) return getString(R.string.lfs_release_finished, result.files());
             return getString(R.string.lfs_release_cache_finished, result.files(), result.cleanedObjects(), result.keptObjects());
         });
     }

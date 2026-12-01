@@ -11,6 +11,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.os.SystemClock;
 import android.preference.EditTextPreference;
 import android.preference.PreferenceManager;
+import android.system.Os;
 import android.text.format.Formatter;
 import android.view.MenuItem;
 import android.view.MotionEvent;
@@ -269,7 +270,7 @@ public class GitLfsTest {
         }
     }
 
-    @Test public void releasesSelectedAndAllFilesAndCleansOnlyRecoverableObjects() throws Exception {
+    @Test public void releasesSelectedAndAllFilesWithOptionalRemoteVerification() throws Exception {
         byte[] remoteData = payload(32785, 126);
         byte[] localData = payload(32671, 127);
         LfsPointer remotePointer = pointer(remoteData);
@@ -335,6 +336,31 @@ public class GitLfsTest {
                 assertFalse(pending.cached());
                 GitUtils.downloadLfsFile(work, pending, "origin");
                 assertArrayEquals(remoteData, Files.readAllBytes(asset.toPath()));
+
+                int beforeOfflineCleanup = lfs.server.getRequestCount();
+                var localBucket = localObject.getParent();
+                File sharedBucket = new File(temp.getRoot(), "shared-lfs-cache");
+                Os.rename(localBucket.toString(), sharedBucket.getPath());
+                Os.symlink(sharedBucket.getPath(), localBucket.toString());
+                try {
+                    var shared = GitUtils.releaseLfsFiles(work, List.of(local), null, true);
+                    assertEquals(new GitLfs.ReleaseResult(0, 0, 1), shared);
+                    assertArrayEquals(localData, Files.readAllBytes(localObject));
+                } finally {
+                    Os.remove(localBucket.toString());
+                    Os.rename(sharedBucket.getPath(), localBucket.toString());
+                }
+                var selected = GitUtils.releaseLfsFiles(work, List.of(local), null, true);
+                assertEquals(new GitLfs.ReleaseResult(0, 1, 0), selected);
+                assertFalse(Files.exists(localObject));
+                assertTrue(Files.exists(remoteObject));
+                var all = GitUtils.releaseAllLfsFiles(work, null, true);
+                assertEquals(new GitLfs.ReleaseResult(1, 1, 0), all);
+                assertFalse(Files.exists(remoteObject));
+                assertArrayEquals(pointerBytes(remotePointer), Files.readAllBytes(asset.toPath()));
+                assertArrayEquals(edit, Files.readAllBytes(edited.toPath()));
+                assertArrayEquals(localData, Files.readAllBytes(staged.toPath()));
+                assertEquals(beforeOfflineCleanup, lfs.server.getRequestCount());
             }
             lfs.assertHealthy();
         }
@@ -408,13 +434,13 @@ public class GitLfsTest {
                 int requestCount = lfs.server.getRequestCount();
                 assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
                 openSelectedRelease(list);
-                answerRelease(false, false, md_button_positive);
+                answerRelease(false, CacheChoice.KEEP, md_button_positive);
                 awaitFileIcon(files, asset, R.string.lfs_state_cached);
                 assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
                 assertEquals(requestCount, lfs.server.getRequestCount());
 
                 assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
-                answerRelease(false, true, md_button_positive);
+                answerRelease(false, CacheChoice.VERIFY_REMOTE, md_button_positive);
                 try (Repository repository = GitUtils.getRepository(work)) {
                     var cached = new Lfs(repository).getMediaFile(pointer.getOid());
                     await("File released and remote-backed cache removed",
@@ -432,16 +458,29 @@ public class GitLfsTest {
                 assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
                 awaitFileIcon(files, asset, R.string.lfs_state_local);
                 openSelectedRelease(list);
-                answerRelease(true, false, md_button_negative);
+                answerRelease(true, CacheChoice.KEEP, md_button_negative);
 
                 instrumentation.runOnMainSync(files::finish);
                 files = (FilesActivity) instrumentation.startActivitySync(openProject);
                 awaitFileIcon(files, asset, R.string.lfs_state_local);
                 Toolbar reopened = files.findViewById(R.id.action_bar);
                 assertTrue(main(() -> reopened.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
-                answerRelease(true, false, md_button_positive);
+                answerRelease(true, CacheChoice.KEEP, md_button_positive);
                 awaitFileIcon(files, asset, R.string.lfs_state_cached);
                 assertFalse(prefs.getBoolean(cleanupKey, true));
+
+                try (Repository repository = GitUtils.getRepository(work)) {
+                    repository.getConfig().setString("remote", "other", "url", "https://offline.invalid/repo.git");
+                    repository.getConfig().save();
+                }
+                lfs.denyObjectDownload = true;
+                int beforeOfflineCleanup = lfs.server.getRequestCount();
+                assertTrue(main(() -> reopened.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+                answerRelease(false, CacheChoice.SKIP_REMOTE_CHECK, md_button_positive);
+                awaitFileIcon(files, asset, R.string.lfs_state_download);
+                assertEquals(beforeOfflineCleanup, lfs.server.getRequestCount());
+                assertTrue(main(() -> reopened.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+                answerRelease(true, CacheChoice.KEEP, md_button_negative);
                 lfs.assertHealthy();
             } finally {
                 if (files != null) instrumentation.runOnMainSync(files::finish);
@@ -634,12 +673,24 @@ public class GitLfsTest {
         }));
     }
 
-    private void answerRelease(boolean expectedCleanup, boolean cleanup, int button) throws Exception {
+    private enum CacheChoice { KEEP, VERIFY_REMOTE, SKIP_REMOTE_CHECK }
+
+    private void answerRelease(boolean expectedCleanup, CacheChoice choice, int button) throws Exception {
         await("Release confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
         main(() -> {
             CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
+            CheckBox skip = (CheckBox) dialogView(R.id.check_lfs_skip_remote_check);
+            assertEquals("同时清理本地对象缓存", clean.getText().toString());
+            assertEquals("忽略远程仓库检测", skip.getText().toString());
             assertEquals(expectedCleanup, clean.isChecked());
-            clean.setChecked(cleanup);
+            assertEquals(expectedCleanup, skip.isEnabled());
+            assertFalse(skip.isChecked());
+            clean.setChecked(choice != CacheChoice.KEEP);
+            assertEquals(clean.isChecked(), skip.isEnabled());
+            if (choice == CacheChoice.SKIP_REMOTE_CHECK) {
+                skip.performClick();
+                assertTrue(skip.isChecked());
+            }
             assertTrue(dialogView(button).performClick());
             return null;
         });
