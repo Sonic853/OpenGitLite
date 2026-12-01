@@ -7,6 +7,7 @@
     <item android:icon="@drawable/ic_action_remove" android:id="@+id/action_remove_file" android:title="@string/action_remove_file" app:showAsAction="ifRoom" />
     <item android:icon="@drawable/ic_action_delete" android:id="@+id/action_delete_file" android:title="@string/action_delete_file" app:showAsAction="never" />
     <item android:icon="@drawable/ic_action_revert_file" android:id="@+id/action_revert_file" android:title="@string/action_revert_file" app:showAsAction="ifRoom" />
+    <item android:id="@+id/action_download_selected_lfs" android:title="@string/action_download_lfs" app:showAsAction="never" />
     <item android:id="@+id/action_release_lfs" android:title="@string/action_release_lfs" app:showAsAction="never" />
     <item android:icon="@drawable/ic_action_diff_file" android:id="@+id/action_diff_file" android:title="@string/action_diff_file" app:showAsAction="never" />
     <item android:icon="@drawable/ic_action_blame" android:id="@+id/action_blame_file" android:title="@string/action_blame" app:showAsAction="never" />

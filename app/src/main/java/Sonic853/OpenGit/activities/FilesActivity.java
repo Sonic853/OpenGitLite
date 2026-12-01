@@ -243,8 +243,12 @@ public class FilesActivity extends UpdatableActivity {
                         FilesActivity.this.actionRevertFiles();
                         mode.finish();
                         break;
+                    case R.id.action_download_selected_lfs:
+                        downloadSelectedLfs(selectedFiles());
+                        mode.finish();
+                        break;
                     case R.id.action_release_lfs:
-                        actionReleaseLfs();
+                        optionReleaseLfs(selectedFiles());
                         mode.finish();
                         break;
                     case R.id.action_select_all:
@@ -277,14 +281,17 @@ public class FilesActivity extends UpdatableActivity {
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
                 Menu menu2 = menu;
                 Set<String> states = new HashSet<>();
+                boolean canDownload = false;
                 boolean canRelease = false;
-                for (int i = 0; i < FilesActivity.this.mListFiles.getCheckedItemCount(); i++) {
-                    GitFile selected = (GitFile) mListFiles.getItemAtPosition((int) mListFiles.getCheckedItemIds()[i]);
+                for (long position : mListFiles.getCheckedItemIds()) {
+                    GitFile selected = (GitFile) mListFiles.getItemAtPosition((int) position);
                     states.addAll(selected.getStates());
                     LfsState lfs = selected.getLfsState();
+                    if (lfs == LfsState.REMOTE_POINTER || lfs == LfsState.CACHED_POINTER) canDownload = true;
                     if (selected.hasState(GitFile.COMMITED)
                             && (lfs == LfsState.LOCAL_CONTENT || lfs == LfsState.CACHED_POINTER)) canRelease = true;
                 }
+                menu2.findItem(R.id.action_download_selected_lfs).setVisible(canDownload);
                 menu2.findItem(R.id.action_release_lfs).setVisible(canRelease);
                 if (GitFile.isStageable(states)) {
                     menu2.findItem(R.id.action_stage_file).setVisible(true);
@@ -1448,13 +1455,39 @@ public class FilesActivity extends UpdatableActivity {
     private void optionDownloadLfs() {
         Project project = mProject;
         runWorkTreeOperation(project, R.string.lfs_download_failed, () -> GitUtils.lfsDownloadRemotes(project),
-                remotes -> chooseLfsRemote(remotes, R.string.action_download_lfs, R.string.button_download, null,
-                        remote -> withLfsCredentials(project, remote, () ->
-                                updateWorkTree(project, R.string.lfs_download_failed, () -> {
-                                    int count = GitUtils.downloadLfsFiles(project, remote);
-                                    return count == 0 ? getString(R.string.lfs_download_nothing)
-                                            : getString(R.string.lfs_download_finished, count);
-                                }))), false);
+                remotes -> chooseDownloadRemote(project, remotes, remote ->
+                        updateWorkTree(project, R.string.lfs_download_failed, () -> {
+                            int count = GitUtils.downloadLfsFiles(project, remote);
+                            return count == 0 ? getString(R.string.lfs_download_nothing)
+                                    : getString(R.string.lfs_download_finished, count);
+                        })), false);
+    }
+
+    private void downloadSelectedLfs(List<File> files) {
+        Project project = mProject;
+        runWorkTreeOperation(project, R.string.lfs_download_failed, () -> GitUtils.pendingLfsFiles(project, files), pending -> {
+            if (pending.isEmpty()) {
+                showMessage(getString(R.string.lfs_download_selection_nothing), false);
+                refreshFiles(false);
+                return;
+            }
+            Consumer<String> download = remote -> updateWorkTree(project, R.string.lfs_download_failed, () -> {
+                GitUtils.downloadLfsFiles(project, pending, remote);
+                return getString(R.string.lfs_download_finished, pending.size());
+            });
+            for (PendingFile file : pending) {
+                if (!file.cached()) {
+                    chooseDownloadRemote(project, file.remotes(), download);
+                    return;
+                }
+            }
+            download.accept(null);
+        }, false);
+    }
+
+    private void chooseDownloadRemote(Project project, List<String> remotes, Consumer<String> download) {
+        chooseLfsRemote(remotes, R.string.action_download_lfs, R.string.button_download, null,
+                remote -> withLfsCredentials(project, remote, () -> download.accept(remote)));
     }
 
     private void chooseLfsRemote(List<String> remotes, int title, int button, String message, Consumer<String> ready) {
@@ -1492,13 +1525,13 @@ public class FilesActivity extends UpdatableActivity {
         });
     }
 
-    private void actionReleaseLfs() {
+    private List<File> selectedFiles() {
         List<File> files = new ArrayList<>();
         for (long position : mListFiles.getCheckedItemIds()) {
             GitFile file = (GitFile) mListFiles.getItemAtPosition((int) position);
             if (!file.isDirectory()) files.add(file.getFile());
         }
-        optionReleaseLfs(files);
+        return files;
     }
 
     private void optionReleaseLfs(List<File> files) {

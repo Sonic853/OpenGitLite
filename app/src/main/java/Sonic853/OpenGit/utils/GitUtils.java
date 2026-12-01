@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -143,15 +144,28 @@ public class GitUtils {
     }
 
     public static PendingFile pendingLfsFile(Project project, File file) throws IOException {
-        if (!GitLfs.mightBePointer(file)) return null;
+        List<PendingFile> pending = pendingLfsFiles(project, List.of(file));
+        return pending.isEmpty() ? null : pending.get(0);
+    }
+
+    public static List<PendingFile> pendingLfsFiles(Project project, List<File> files) throws IOException {
+        Set<String> paths = new LinkedHashSet<>();
+        for (File file : files) {
+            if (GitLfs.mightBePointer(file)) paths.add(getFilePattern(project, file));
+        }
+        if (paths.isEmpty()) return List.of();
         try (Repository repository = getRepository(project)) {
-            return GitLfs.pendingFile(repository, getFilePattern(project, file));
+            return GitLfs.pendingFiles(repository, paths);
         }
     }
 
     public static void downloadLfsFile(Project project, PendingFile file, String remote) throws IOException {
+        downloadLfsFiles(project, List.of(file), remote);
+    }
+
+    public static void downloadLfsFiles(Project project, List<PendingFile> files, String remote) throws IOException {
         try (Repository repository = getRepository(project)) {
-            GitLfs.downloadFile(repository, file, remote);
+            for (PendingFile file : files) GitLfs.downloadFile(repository, file, remote);
         }
     }
 

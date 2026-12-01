@@ -309,6 +309,7 @@
     <string name="lfs_download_retry_detail">%1$s\n可在「文件… → 下载 LFS 文件」重试。</string>
     <string name="lfs_download_finished">已下载 %1$d 个 LFS 文件</string>
     <string name="lfs_download_nothing">工作区没有待下载的 LFS 文件</string>
+    <string name="lfs_download_selection_nothing">所选文件中没有待下载的 LFS 文件</string>
     <string name="lfs_download_failed">无法下载 LFS 文件：%1$s</string>
     <string name="lfs_download_open_title">下载 LFS 文件并打开</string>
     <string name="lfs_download_open_confirm">“%1$s”大小为 %2$s。要下载并打开吗？</string>

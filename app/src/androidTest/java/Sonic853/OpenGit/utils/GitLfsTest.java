@@ -15,7 +15,6 @@ import android.text.format.Formatter;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.ListView;
@@ -39,6 +38,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -532,27 +532,106 @@ public class GitLfsTest {
         }
     }
 
-    private void clickMenuItem(String label) throws Exception {
-        await("Click " + label, () -> {
-            var root = instrumentation.getUiAutomation().getRootInActiveWindow();
-            if (root == null) return false;
-            for (var node : root.findAccessibilityNodeInfosByText(label)) {
-                while (node != null) {
-                    if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
-                    node = node.getParent();
+    @Test public void selectionDownloadsOnlyMatchingPointersAndRestoresCachedFilesOffline() throws Exception {
+        byte[] remoteData = payload(103, 133);
+        byte[] cachedData = payload(107, 134);
+        byte[] remotePointer = pointerBytes(pointer(remoteData));
+        Context app = instrumentation.getTargetContext();
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, remoteData);
+             ProjectsDataSource db = new ProjectsDataSource(app).open()) {
+            Project work = checkout("selected-download", origin, true);
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            File asset = file(work, ASSET);
+            File unselected = file(work, "editable.bin");
+            File cached = file(work, "cached.bin");
+            File unmatched = file(work, "unmatched.bin");
+            Files.write(cached.toPath(), cachedData);
+            GitUtils.stageFiles(work, List.of(new GitFile(cached, GitFile.UNTRACKED)));
+            GitUtils.commit(work, "Local cached LFS object");
+            assertEquals(1, GitUtils.releaseLfsFiles(work, List.of(cached), null).files());
+            Files.write(unmatched.toPath(), remotePointer);
+
+            int id = (int) db.saveProject(null, work.getName(), work.getUrl(), work.getLocalPath(),
+                    Project.INDIVIDUAL, work.overrides, true);
+            IntentFilter viewer = new IntentFilter(Intent.ACTION_VIEW);
+            viewer.addDataScheme("file");
+            viewer.addDataType("*/*");
+            Instrumentation.ActivityMonitor opened = instrumentation.addMonitor(viewer, null, true);
+            FilesActivity files = null;
+            try {
+                files = (FilesActivity) instrumentation.startActivitySync(new Intent(app, FilesActivity.class)
+                        .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                ListView list = files.findViewById(R.id.list_files);
+                awaitFileIcon(files, asset, R.string.lfs_state_download);
+                awaitFileIcon(files, cached, R.string.lfs_state_cached);
+                downloadSelection(list, Set.of(asset, cached, unmatched));
+                awaitFileIcon(files, asset, R.string.lfs_state_local);
+                awaitFileIcon(files, cached, R.string.lfs_state_local);
+                assertArrayEquals(remoteData, Files.readAllBytes(asset.toPath()));
+                assertArrayEquals(cachedData, Files.readAllBytes(cached.toPath()));
+                assertArrayEquals(remotePointer, Files.readAllBytes(unselected.toPath()));
+                assertArrayEquals(remotePointer, Files.readAllBytes(unmatched.toPath()));
+                assertEquals(2, lfs.server.getRequestCount());
+
+                // With multiple remotes a network download would require choosing one.
+                try (Repository repository = GitUtils.getRepository(work)) {
+                    repository.getConfig().setString("remote", "offline", "url", "https://offline.invalid/repo.git");
+                    repository.getConfig().save();
                 }
+                awaitFileIcon(files, unselected, R.string.lfs_state_cached);
+                downloadSelection(list, Set.of(unselected));
+                awaitFileIcon(files, unselected, R.string.lfs_state_local);
+                assertArrayEquals(remoteData, Files.readAllBytes(unselected.toPath()));
+                assertEquals(2, lfs.server.getRequestCount());
+                assertEquals(0, opened.getHits());
+                lfs.assertHealthy();
+            } finally {
+                if (files != null) instrumentation.runOnMainSync(files::finish);
+                instrumentation.removeMonitor(opened);
+                db.deleteProject(id);
             }
-            return false;
-        });
+        }
     }
 
     private void openSelectedRelease(ListView list) throws Exception {
         longPressRow(list);
+        clickSelectionMenuItem(list, R.string.action_release_lfs);
+    }
+
+    private void downloadSelection(ListView list, Set<File> selected) throws Exception {
+        main(() -> {
+            for (int i = 0; i < list.getCount(); i++) {
+                GitFile item = (GitFile) list.getItemAtPosition(i);
+                if (selected.contains(item.getFile())) list.setItemChecked(i, true);
+            }
+            assertEquals(selected.size(), list.getCheckedItemCount());
+            return null;
+        });
+        clickSelectionMenuItem(list, R.string.action_download_lfs);
+    }
+
+    private void clickSelectionMenuItem(ListView list, int title) throws Exception {
         await("Open the selection overflow menu", () -> main(() -> {
             ActionBarContextView bar = list.getRootView().findViewById(androidx.appcompat.R.id.action_mode_bar);
             return bar != null && bar.isShown() && bar.showOverflowMenu();
         }));
-        clickMenuItem(list.getContext().getString(R.string.action_release_lfs));
+        String label = list.getContext().getString(title);
+        await("Click " + label, () -> main(() -> {
+            ArrayList<View> matches = new ArrayList<>();
+            for (View window : WindowInspectorCompat.getGlobalWindowViews()) {
+                if (window != list.getRootView()) window.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_TEXT);
+            }
+            for (View row : matches) {
+                while (row.isShown() && row.getParent() instanceof View parent) {
+                    if (parent instanceof ListView popup) {
+                        int position = popup.getPositionForView(row);
+                        return popup.performItemClick(row, position, popup.getItemIdAtPosition(position));
+                    }
+                    row = parent;
+                }
+            }
+            return false;
+        }));
     }
 
     private void answerRelease(boolean expectedCleanup, boolean cleanup, int button) throws Exception {

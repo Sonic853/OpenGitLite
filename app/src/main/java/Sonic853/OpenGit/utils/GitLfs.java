@@ -374,17 +374,23 @@ public final class GitLfs extends LfsFactory {
         return size > 0 && size <= MAX_POINTER;
     }
 
-    static PendingFile pendingFile(Repository repository, String path) throws IOException {
-        if (!LfsFactory.getInstance().isEnabled(repository)) return null;
+    static List<PendingFile> pendingFiles(Repository repository, Set<String> paths) throws IOException {
+        if (!LfsFactory.getInstance().isEnabled(repository)) return List.of();
         File root = repository.getWorkTree().getCanonicalFile();
         String branch = repository.getFullBranch();
-        DirCacheEntry entry = repository.readDirCache().getEntry(path);
+        DirCache index = repository.readDirCache();
+        List<PendingFile> pending = new ArrayList<>();
+        List<String> remotes = List.of();
         try (ObjectReader reader = repository.newObjectReader()) {
-            IndexedPointer file = workTreePointer(repository, root, entry, reader);
-            if (file == null) return null;
-            boolean cached = LfsTransfer.cachedFile(repository, file.pointer()) != null;
-            return new PendingFile(file, branch, cached, cached ? List.of() : downloadRemotes(repository));
+            for (String path : paths) {
+                IndexedPointer file = workTreePointer(repository, root, index.getEntry(path), reader);
+                if (file == null) continue;
+                boolean cached = LfsTransfer.cachedFile(repository, file.pointer()) != null;
+                if (!cached && remotes.isEmpty()) remotes = downloadRemotes(repository);
+                pending.add(new PendingFile(file, branch, cached, cached ? List.of() : remotes));
+            }
         }
+        return pending;
     }
 
     static void downloadFile(Repository repository, PendingFile pending, String remote) throws IOException {
