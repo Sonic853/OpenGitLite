@@ -69,6 +69,8 @@ import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import static com.afollestad.materialdialogs.R.id.md_button_negative;
+import static com.afollestad.materialdialogs.R.id.md_button_positive;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.*;
 
@@ -344,9 +346,11 @@ public class GitLfsTest {
         Context app = instrumentation.getTargetContext();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
         String previousThreshold = prefs.getString(LfsDownloadSettings.THRESHOLD_MB, null);
+        String cleanupKey = "pref_lfs_release_clean_cache";
+        Boolean previousCleanup = (Boolean) prefs.getAll().get(cleanupKey);
         try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, data);
              ProjectsDataSource db = new ProjectsDataSource(app).open()) {
-            prefs.edit().remove(LfsDownloadSettings.THRESHOLD_MB).apply();
+            prefs.edit().remove(LfsDownloadSettings.THRESHOLD_MB).remove(cleanupKey).apply();
             assertEquals(50, LfsDownloadSettings.getThresholdMb(app));
             editThresholdInSettings(app, "", 50);
             editThresholdInSettings(app, "0", 0);
@@ -368,8 +372,9 @@ public class GitLfsTest {
             FilesActivity files = null;
             try {
                 assertTrue(db.getProject(Integer.toString(id)).isLfsOnDemand());
-                files = (FilesActivity) instrumentation.startActivitySync(new Intent(app, FilesActivity.class)
-                        .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent openProject = new Intent(app, FilesActivity.class)
+                        .putExtra("id", Integer.toString(id)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                files = (FilesActivity) instrumentation.startActivitySync(openProject);
                 awaitFileIcon(files, asset, R.string.lfs_state_download);
                 awaitFileIcon(files, plainPointer, 0);
                 awaitFileIcon(files, unmatched, R.string.lfs_state_unmatched);
@@ -402,19 +407,14 @@ public class GitLfsTest {
 
                 int requestCount = lfs.server.getRequestCount();
                 assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
-                longPressRow(list);
-                await("Open the selection overflow menu", () -> main(() -> {
-                    ActionBarContextView bar = list.getRootView().findViewById(androidx.appcompat.R.id.action_mode_bar);
-                    return bar != null && bar.isShown() && bar.showOverflowMenu();
-                }));
-                clickMenuItem(app.getString(R.string.action_release_lfs));
-                confirmRelease(false);
+                openSelectedRelease(list);
+                answerRelease(false, false, md_button_positive);
                 awaitFileIcon(files, asset, R.string.lfs_state_cached);
                 assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
                 assertEquals(requestCount, lfs.server.getRequestCount());
 
                 assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
-                confirmRelease(true);
+                answerRelease(false, true, md_button_positive);
                 try (Repository repository = GitUtils.getRepository(work)) {
                     var cached = new Lfs(repository).getMediaFile(pointer.getOid());
                     await("File released and remote-backed cache removed",
@@ -430,6 +430,18 @@ public class GitLfsTest {
                 tapFile(files, asset);
                 await("File opens without confirmation after changing the app threshold", () -> opened.getHits() == 2);
                 assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+                awaitFileIcon(files, asset, R.string.lfs_state_local);
+                openSelectedRelease(list);
+                answerRelease(true, false, md_button_negative);
+
+                instrumentation.runOnMainSync(files::finish);
+                files = (FilesActivity) instrumentation.startActivitySync(openProject);
+                awaitFileIcon(files, asset, R.string.lfs_state_local);
+                Toolbar reopened = files.findViewById(R.id.action_bar);
+                assertTrue(main(() -> reopened.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+                answerRelease(true, false, md_button_positive);
+                awaitFileIcon(files, asset, R.string.lfs_state_cached);
+                assertFalse(prefs.getBoolean(cleanupKey, true));
                 lfs.assertHealthy();
             } finally {
                 if (files != null) instrumentation.runOnMainSync(files::finish);
@@ -437,7 +449,10 @@ public class GitLfsTest {
                 db.deleteProject(id);
             }
         } finally {
-            prefs.edit().putString(LfsDownloadSettings.THRESHOLD_MB, previousThreshold).apply();
+            var restore = prefs.edit().putString(LfsDownloadSettings.THRESHOLD_MB, previousThreshold);
+            if (previousCleanup == null) restore.remove(cleanupKey);
+            else restore.putBoolean(cleanupKey, previousCleanup);
+            restore.apply();
         }
     }
 
@@ -531,13 +546,22 @@ public class GitLfsTest {
         });
     }
 
-    private void confirmRelease(boolean cleanup) throws Exception {
+    private void openSelectedRelease(ListView list) throws Exception {
+        longPressRow(list);
+        await("Open the selection overflow menu", () -> main(() -> {
+            ActionBarContextView bar = list.getRootView().findViewById(androidx.appcompat.R.id.action_mode_bar);
+            return bar != null && bar.isShown() && bar.showOverflowMenu();
+        }));
+        clickMenuItem(list.getContext().getString(R.string.action_release_lfs));
+    }
+
+    private void answerRelease(boolean expectedCleanup, boolean cleanup, int button) throws Exception {
         await("Release confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
         main(() -> {
             CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
-            assertFalse(clean.isChecked());
+            assertEquals(expectedCleanup, clean.isChecked());
             clean.setChecked(cleanup);
-            assertTrue(dialogView(com.afollestad.materialdialogs.R.id.md_button_positive).performClick());
+            assertTrue(dialogView(button).performClick());
             return null;
         });
     }

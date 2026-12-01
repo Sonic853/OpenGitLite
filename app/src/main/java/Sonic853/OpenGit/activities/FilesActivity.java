@@ -3,6 +3,7 @@ package com.Sonic853.OpenGit.activities;
 import android.annotation.SuppressLint;
 import android.app.SearchManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.AsyncTask;
@@ -118,6 +119,7 @@ import static com.Sonic853.OpenGit.utils.GitUtils.getRepository;
 
 public class FilesActivity extends UpdatableActivity {
     private static final String STATE_CURRENT_FOLDER = "current_folder";
+    private static final String PREF_LFS_RELEASE_CLEAN_CACHE = "pref_lfs_release_clean_cache";
     private FloatingActionButton mCommitFAB;
     private int mCountAhead = 0;
     private int mCountBehind = 0;
@@ -1508,10 +1510,14 @@ public class FilesActivity extends UpdatableActivity {
         TextView details = form.findViewById(R.id.lfs_release_message);
         details.setText(all ? R.string.lfs_release_all_confirm : R.string.lfs_release_selected_confirm);
         CheckBox cleanCache = form.findViewById(R.id.check_lfs_clean_cache);
+        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
+        cleanCache.setChecked(preferences.getBoolean(PREF_LFS_RELEASE_CLEAN_CACHE, false));
         new AppDialog(this).title(title).customView(form, false)
                 .negativeButton(R.string.button_cancel)
                 .positiveButton(R.string.button_release, () -> {
-                    if (!cleanCache.isChecked()) {
+                    boolean cleanup = cleanCache.isChecked();
+                    preferences.edit().putBoolean(PREF_LFS_RELEASE_CLEAN_CACHE, cleanup).apply();
+                    if (!cleanup) {
                         releaseLfs(project, files, null);
                         return;
                     }
