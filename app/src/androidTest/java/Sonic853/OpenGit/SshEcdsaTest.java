@@ -1,5 +1,7 @@
 package com.Sonic853.OpenGit;
 
+import com.Sonic853.OpenGit.compat.SshExecChannel;
+import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.KeyPair;
 import com.jcraft.jsch.Signature;
@@ -8,6 +10,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SshEcdsaTest {
+    @Test public void acceptsAClosedExecChannelOnlyIfItReportedAnExitStatus() {
+        assertFalse(SshExecChannel.hasStarted(new ChannelExec()));
+        assertTrue(SshExecChannel.hasStarted(new ChannelExec() {
+            @Override public int getExitStatus() { return 0; }
+        }));
+        assertTrue(SshExecChannel.hasStarted(new ChannelExec() {
+            @Override public int getExitStatus() { return 1; }
+        }));
+    }
+
     @Test
     public void jschSignsAndVerifiesOnAllThreeSshCurves() throws Exception {
         byte[] message = "OpenGit SSH".getBytes(StandardCharsets.UTF_8);

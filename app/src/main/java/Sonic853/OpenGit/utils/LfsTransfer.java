@@ -3,6 +3,7 @@ package com.Sonic853.OpenGit.utils;
 import com.Sonic853.OpenGit.compat.AndroidFileAccess;
 import com.Sonic853.OpenGit.compat.StreamReads;
 import com.Sonic853.OpenGit.data.Project;
+import com.jcraft.jsch.JSchHostKeyException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -17,11 +18,14 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import okhttp3.Credentials;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -42,7 +46,6 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.util.QuotedString;
 import org.eclipse.jgit.util.StringUtils;
 import org.eclipse.jgit.util.io.NullOutputStream;
-import org.eclipse.jgit.util.io.StreamCopyThread;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -53,6 +56,10 @@ final class LfsTransfer {
     private static final int BATCH_SIZE = 100;
     private static final int JSON_LIMIT = 1024 * 1024;
     private static final int SSH_TIMEOUT = 30;
+    private static final int SSH_ERROR_LIMIT = 4096;
+    private static final String GITHUB = "github.com";
+    private static final Pattern GITHUB_PATH = Pattern.compile("/?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)");
+    private static final Pattern SIMPLE_SSH_PATH = Pattern.compile("[A-Za-z0-9_./][A-Za-z0-9_./-]*");
     private static final String LFS_MEDIA_TYPE = "application/vnd.git-lfs+json";
     private static final MediaType LFS_JSON = MediaType.get(LFS_MEDIA_TYPE);
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
@@ -300,6 +307,11 @@ final class LfsTransfer {
             return entries;
         } catch (JSONException invalid) {
             throw new IOException("Git LFS 服务器响应无效", invalid);
+        } catch (IOException failure) {
+            if (endpoint.sshFailure() == null) throw failure;
+            failure.addSuppressed(endpoint.sshFailure());
+            throw new IOException(endpoint.sshFailure().getMessage()
+                    + "；GitHub HTTPS 下载失败：" + failure.getMessage(), failure);
         }
     }
 
@@ -311,7 +323,8 @@ final class LfsTransfer {
         }
     }
 
-    private record Endpoint(HttpUrl url, Map<String, String> headers, String basicAuthorization) {}
+    private record Endpoint(HttpUrl url, Map<String, String> headers, String basicAuthorization,
+                            IOException sshFailure) {}
 
     private Endpoint endpoint(boolean upload) throws IOException {
         LfsConfig lfs = new LfsConfig(repository);
@@ -323,6 +336,7 @@ final class LfsTransfer {
         }
         Map<String, String> headers = new LinkedHashMap<>();
         HttpUrl gitHttp = gitUrl == null ? null : HttpUrl.parse(gitUrl.setUser(null).setPass(null).toASCIIString());
+        IOException sshFailure = null;
         HttpUrl base;
         if (url != null) {
             base = checkedUrl(url);
@@ -332,11 +346,20 @@ final class LfsTransfer {
         } else if (gitUrl != null && gitUrl.getHost() != null && (gitUrl.getScheme() == null
                 || "ssh".equalsIgnoreCase(gitUrl.getScheme()) || "git+ssh".equalsIgnoreCase(gitUrl.getScheme())
                 || "ssh+git".equalsIgnoreCase(gitUrl.getScheme()))) {
-            JSONObject ssh = sshEndpoint(upload ? Protocol.OPERATION_UPLOAD : Protocol.OPERATION_DOWNLOAD);
+            String githubPath = githubPath(gitUrl);
+            JSONObject ssh = null;
+            try {
+                ssh = sshEndpoint(upload);
+            } catch (SshAuthorizationFailure unavailable) {
+                if (upload || githubPath == null) throw unavailable;
+                // Public GitHub objects can be downloaded anonymously over HTTPS through the same proxy.
+                sshFailure = unavailable;
+            }
             if (ssh == null) {
-                base = new HttpUrl.Builder().scheme("https").host(gitUrl.getHost())
-                        .encodedPath('/' + StringUtils.nameWithDotGit(trimSlash(gitUrl.getRawPath()).replaceFirst("^/", ""))
-                                + Protocol.INFO_LFS_ENDPOINT).build();
+                String host = githubPath == null ? gitUrl.getHost() : GITHUB;
+                String path = githubPath == null ? trimSlash(gitUrl.getRawPath()).replaceFirst("^/", "") : githubPath;
+                base = new HttpUrl.Builder().scheme("https").host(host)
+                        .encodedPath('/' + StringUtils.nameWithDotGit(path) + Protocol.INFO_LFS_ENDPOINT).build();
             } else {
                 base = checkedUrl(ssh.optString("href"));
                 headers.putAll(headers(ssh));
@@ -355,10 +378,31 @@ final class LfsTransfer {
             }
         }
         HttpUrl batchUrl = base.newBuilder().encodedPath(trimSlash(base.encodedPath()) + Protocol.OBJECTS_LFS_ENDPOINT).build();
-        return new Endpoint(batchUrl, headers, authorization);
+        return new Endpoint(batchUrl, headers, authorization, sshFailure);
     }
 
-    private JSONObject sshEndpoint(String operation) throws IOException {
+    private static String githubPath(URIish uri) {
+        int port = uri.getPort();
+        String host = uri.getHost();
+        boolean github = (GITHUB.equalsIgnoreCase(host) && (port <= 0 || port == 22))
+                || ("ssh.github.com".equalsIgnoreCase(host) && port == 443);
+        if (!github || uri.getPath() == null) return null;
+        Matcher path = GITHUB_PATH.matcher(trimSlash(uri.getPath()));
+        return path.matches() ? path.group(1) : null;
+    }
+
+    static String sshAuthenticateCommand(URIish uri, boolean upload) throws IOException {
+        String path = githubPath(uri);
+        if (path == null) path = uri.getPath();
+        if (path == null || path.isEmpty()) throw new IOException("Git LFS SSH 仓库路径为空");
+        // Keep ordinary paths unquoted for Git hosts that parse the command without a shell.
+        String argument = SIMPLE_SSH_PATH.matcher(path).matches() ? path : QuotedString.BOURNE.quote(path);
+        return "git-lfs-authenticate " + argument + " "
+                + (upload ? Protocol.OPERATION_UPLOAD : Protocol.OPERATION_DOWNLOAD);
+    }
+
+    private JSONObject sshEndpoint(boolean upload) throws IOException {
+        String command = sshAuthenticateCommand(gitUrl, upload);
         boolean authorized = GitUtils.usesProjectAuthentication(project, gitUrl);
         ProjectSshSessionFactory factory = new ProjectSshSessionFactory(authorized ? project : null, proxy);
         UsernamePasswordCredentialsProvider credentials = null;
@@ -366,12 +410,26 @@ final class LfsTransfer {
             String password = CredentialStorage.getPassword(project);
             credentials = new UsernamePasswordCredentialsProvider(CredentialStorage.getUsername(project), password == null ? "" : password);
         }
-        String path = gitUrl.getPath();
-        if (path == null || path.isEmpty()) throw new IOException("Git LFS SSH 仓库路径为空");
-        RemoteSession session = factory.getSession(gitUrl.setPath(""), credentials, repository.getFS(), SSH_TIMEOUT * 1000);
+        RemoteSession session;
         try {
-            Process process = session.exec("git-lfs-authenticate " + QuotedString.BOURNE.quote(path) + " " + operation, SSH_TIMEOUT);
-            var stderr = new StreamCopyThread(process.getErrorStream(), NullOutputStream.INSTANCE);
+            session = factory.getSession(gitUrl.setPath("").setPass(null), credentials, repository.getFS(), SSH_TIMEOUT * 1000);
+        } catch (IOException failure) {
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof JSchHostKeyException) {
+                    throw new IOException("Git LFS SSH 主机密钥校验失败", failure);
+                }
+            }
+            throw new SshAuthorizationFailure("Git LFS 无法建立 SSH 会话（" + gitUrl.getHost() + "）", failure);
+        }
+        try {
+            Process process;
+            try {
+                process = session.exec(command, SSH_TIMEOUT);
+            } catch (IOException failure) {
+                throw new SshAuthorizationFailure("Git LFS 无法启动 SSH 授权命令", failure);
+            }
+            var diagnostic = new FutureTask<>(() -> readSshDiagnostic(process));
+            Thread stderr = new Thread(diagnostic, "Git LFS SSH stderr");
             stderr.setDaemon(true);
             stderr.start();
             FutureTask<JSONObject> result = new FutureTask<>(() -> {
@@ -379,7 +437,9 @@ final class LfsTransfer {
                     byte[] bytes = readJsonBytes(input);
                     int status = process.waitFor();
                     if (status == 127) return null;
-                    if (status != 0) throw new IOException("Git LFS SSH 授权失败（" + status + "）");
+                    if (status != 0) {
+                        throw new SshAuthorizationFailure(sshExitMessage(status, bytes, diagnostic.get()), null);
+                    }
                     try {
                         return new JSONObject(new String(bytes, UTF_8));
                     } catch (JSONException invalid) {
@@ -401,9 +461,39 @@ final class LfsTransfer {
             } finally {
                 process.destroy();
                 result.cancel(true);
+                diagnostic.cancel(true);
             }
         } finally {
             factory.releaseSession(session);
+        }
+    }
+
+    private static String readSshDiagnostic(Process process) {
+        try (InputStream error = process.getErrorStream()) {
+            byte[] prefix = StreamReads.readNBytes(error, SSH_ERROR_LIMIT);
+            byte[] buffer = new byte[SSH_ERROR_LIMIT];
+            while (error.read(buffer) != -1) {
+                // Drain additional output so the SSH command can complete.
+            }
+            return new String(prefix, UTF_8);
+        } catch (IOException unavailable) {
+            return "";
+        }
+    }
+
+    private static String sshExitMessage(int status, byte[] output, String diagnostic) {
+        String reason = (diagnostic + "\n" + new String(output, 0, Math.min(output.length, SSH_ERROR_LIMIT), UTF_8))
+                .toLowerCase(Locale.ROOT);
+        String message = "Git LFS SSH 授权失败（" + status + "）";
+        if (reason.contains("repository not found")) return message + "：仓库不存在或当前凭证无权访问";
+        if (reason.contains("saml") || reason.contains("single sign-on")) return message + "：组织要求单点登录授权";
+        if (reason.contains("permission denied") || reason.contains("access denied")) return message + "：服务器拒绝访问";
+        return message;
+    }
+
+    private static final class SshAuthorizationFailure extends IOException {
+        SshAuthorizationFailure(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 

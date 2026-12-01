@@ -552,6 +552,47 @@ public class GitLfsTest {
         }
     }
 
+    @Test public void formatsGitHubSshAuthorizationPathsAndQuotesOtherPathsAsNeeded() throws Exception {
+        for (String url : List.of("git@github.com:owner/repo.git", "ssh://git@github.com/owner/repo.git",
+                "ssh://git@ssh.github.com:443/owner/repo.git")) {
+            assertEquals("git-lfs-authenticate owner/repo.git download",
+                    LfsTransfer.sshAuthenticateCommand(new URIish(url), false));
+        }
+        assertEquals("git-lfs-authenticate /srv/git/repo.git upload",
+                LfsTransfer.sshAuthenticateCommand(new URIish("git@server.invalid:/srv/git/repo.git"), true));
+        assertEquals("git-lfs-authenticate '/srv/git/my repo.git' download",
+                LfsTransfer.sshAuthenticateCommand(new URIish("ssh://git@server.invalid/srv/git/my%20repo.git"), false));
+    }
+
+    @Test public void githubDownloadFallbackUsesTheSameProxyAndNeverAppliesToUpload() throws Exception {
+        LfsPointer pointer = pointer(payload(218, 119));
+        try (MockWebServer proxy = new MockWebServer();
+             Git git = Git.init().setDirectory(temp.newFolder("github-fallback")).call()) {
+            proxy.start();
+            for (int i = 0; i < 3; i++) {
+                proxy.enqueue(new MockResponse().setResponseCode(403).setHeader("Connection", "close"));
+            }
+            Repository repository = git.getRepository();
+            String url = "git@github.com:owner/repo.git";
+            Project project = new Project(11, "GitHub LFS", url, repository.getWorkTree().getPath(),
+                    Project.NONE, "", "", "", Project.STATE_CLONED);
+            NetworkProxy settings = new NetworkProxy(NetworkProxy.Mode.HTTP, proxy.url("/").host(), proxy.getPort());
+            var transfer = new LfsTransfer(repository, project, "origin", new URIish(url), settings);
+
+            IOException downloadFailure = assertThrows(IOException.class, () -> transfer.download(pointer));
+            assertTrue(downloadFailure.getMessage(), downloadFailure.getMessage().contains("GitHub HTTPS"));
+            IOException uploadFailure = assertThrows(IOException.class,
+                    () -> transfer.upload(List.of(pointer), "refs/heads/main"));
+            assertFalse(uploadFailure.getMessage(), uploadFailure.getMessage().contains("GitHub HTTPS"));
+            for (String target : List.of("github.com:22", "github.com:443", "github.com:22")) {
+                RecordedRequest request = proxy.takeRequest(5, TimeUnit.SECONDS);
+                assertNotNull(request);
+                assertTrue(request.getRequestLine(), request.getRequestLine().startsWith("CONNECT " + target + " "));
+            }
+            assertEquals(3, proxy.getRequestCount());
+        }
+    }
+
     private Git newOrigin(LfsServer lfs, byte[] bytes) throws Exception {
         Git origin = Git.init().setBare(true).setInitialBranch("main").setDirectory(temp.newFolder("origin")).call();
         File seedDirectory = temp.newFolder("seed");
