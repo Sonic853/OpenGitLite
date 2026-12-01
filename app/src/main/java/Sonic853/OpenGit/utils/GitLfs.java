@@ -60,6 +60,9 @@ import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.treewalk.FileTreeIterator;
 import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.treewalk.WorkingTreeIterator;
+import org.eclipse.jgit.treewalk.WorkingTreeIterator.MetadataDiff;
+import org.eclipse.jgit.treewalk.WorkingTreeOptions;
 import org.eclipse.jgit.treewalk.filter.PathFilterGroup;
 import org.eclipse.jgit.util.FS;
 import org.eclipse.jgit.util.LfsFactory;
@@ -161,6 +164,17 @@ public final class GitLfs extends LfsFactory {
     @Override public boolean isEnabled(Repository repository) {
         return repository != null && repository.getConfig()
                 .getBoolean("filter", "lfs", ConfigConstants.CONFIG_KEY_USEJGITBUILTIN, false);
+    }
+
+    /** Called from JGit's isModified: the index may still record the size of the other LFS representation. */
+    public static MetadataDiff compareWorkTreeMetadata(WorkingTreeIterator tree, DirCacheEntry entry) throws IOException {
+        MetadataDiff diff = tree.compareMetadata(entry);
+        if (diff == MetadataDiff.DIFFER_BY_METADATA && isTrackedFile(entry) && !entry.isUpdateNeeded()
+                && !tree.isModeDifferent(entry.getRawMode()) && CLEAN.equals(tree.getCleanFilterCommand())) {
+            // Only the length differs. Let JGit compare the clean-filtered blob to the index.
+            return MetadataDiff.SMUDGED;
+        }
+        return diff;
     }
 
     @Override public LfsInputStream applyCleanFilter(Repository repository, InputStream input, long length, Attribute attribute)
@@ -431,7 +445,7 @@ public final class GitLfs extends LfsFactory {
                 String path = entry.getPathString();
                 if (!isTrackedFile(entry) || paths != null && !paths.contains(path)) continue;
                 File target = new File(root, path);
-                FileSnapshot original = snapshot(root, target);
+                FileSnapshot original = releaseSnapshot(repository, root, target, entry);
                 if (original == null) continue;
                 IndexedPointer file = indexedPointer(repository, entry, target, reader, null);
                 if (file == null) continue;
@@ -444,7 +458,8 @@ public final class GitLfs extends LfsFactory {
                             || !LfsTransfer.preserveLocalObject(repository, file.pointer(), target)) continue;
                     // Keep a verified copy until the work tree replacement succeeds.
                     if (!replaceWorkTreeFile(repository, file, new ByteArrayInputStream(file.bytes()),
-                            () -> head.equals(repository.resolve(Constants.HEAD)) && original.equals(snapshot(root, target))
+                            () -> head.equals(repository.resolve(Constants.HEAD))
+                                    && original.equals(releaseSnapshot(repository, root, target, entry))
                                     && LfsTransfer.cachedFile(repository, file.pointer()) != null
                                     && isLfsPath(repository, path))) continue;
                     count++;
@@ -543,13 +558,16 @@ public final class GitLfs extends LfsFactory {
 
     private record FileSnapshot(long size, FileTime modified, Object key) {}
 
-    private static FileSnapshot snapshot(File root, File target) throws IOException {
+    private static FileSnapshot releaseSnapshot(Repository repository, File root, File target, DirCacheEntry entry)
+            throws IOException {
         if (!isInWorkTree(root, target)) return null;
         try {
             BasicFileAttributes attributes = AndroidFileAccess.readAttributes(target.toPath(), BasicFileAttributes.class,
                     LinkOption.NOFOLLOW_LINKS);
-            return attributes.isRegularFile()
-                    ? new FileSnapshot(attributes.size(), attributes.lastModifiedTime(), attributes.fileKey()) : null;
+            if (!attributes.isRegularFile()) return null;
+            if (repository.getConfig().get(WorkingTreeOptions.KEY).isFileMode()
+                    && repository.getFS().canExecute(target) != (entry.getFileMode() == FileMode.EXECUTABLE_FILE)) return null;
+            return new FileSnapshot(attributes.size(), attributes.lastModifiedTime(), attributes.fileKey());
         } catch (IOException error) {
             if (!AndroidFileAccess.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
             throw error;

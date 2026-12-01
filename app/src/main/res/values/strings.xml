@@ -43,7 +43,7 @@
     <string name="action_pull">拉取</string>
     <string name="action_push">推送</string>
     <string name="action_refresh_projects">刷新仓库</string>
-    <string name="action_release_lfs">释放为 LFS 指针…</string>
+    <string name="action_release_lfs">释放 LFS 文件…</string>
     <string name="action_release_all_lfs">释放全部 LFS 文件…</string>
     <string name="action_remotes">远程仓库…</string>
     <string name="action_remove_file">移除</string>

@@ -13,11 +13,14 @@ import android.preference.EditTextPreference;
 import android.preference.PreferenceManager;
 import android.text.format.Formatter;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
+import androidx.appcompat.widget.ActionBarContextView;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -35,9 +38,11 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
@@ -214,6 +219,54 @@ public class GitLfsTest {
         }
     }
 
+    @Test public void downloadedContentWithPointerStatIsCleanUntilEdited() throws Exception {
+        byte[] data = payload(103, 132);
+        byte[] pointer = pointerBytes(pointer(data));
+        try (LfsServer lfs = new LfsServer(); Git origin = newOrigin(lfs, data)) {
+            Project work = checkout("pointer-stat", origin, true);
+            assertNull(GitUtils.cloneRepository(work, PROGRESS, false));
+            File asset = file(work, ASSET);
+            GitUtils.downloadLfsFile(work, GitUtils.pendingLfsFile(work, asset), "origin");
+            assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+            try (Repository repository = GitUtils.getRepository(work)) {
+                // Reproduce an existing checkout whose index still describes the 128-byte pointer.
+                var index = repository.lockDirCache();
+                try {
+                    var entry = index.getEntry(ASSET);
+                    entry.setLength(pointer.length);
+                    entry.setLastModified(Instant.EPOCH);
+                    index.write();
+                    assertTrue(index.commit());
+                } finally {
+                    index.unlock();
+                }
+                repository.getConfig().setBoolean("core", null, "filemode", true);
+                repository.getConfig().save();
+            }
+            try (Repository repository = GitUtils.getRepository(work)) {
+                Git git = Git.wrap(repository);
+                assertEquals(128, repository.readDirCache().getEntry(ASSET).getLength());
+                assertTrue("Downloaded content must match the indexed pointer after reopening", git.status().call().isClean());
+                assertTrue(asset.setExecutable(true));
+                assertEquals(Set.of(ASSET), git.status().call().getModified());
+                assertEquals(0, GitUtils.releaseLfsFiles(work, List.of(asset), null).files());
+                assertArrayEquals(data, Files.readAllBytes(asset.toPath()));
+                assertTrue(asset.setExecutable(false));
+
+                byte[] edited = data.clone();
+                edited[0] ^= 1;
+                Files.write(asset.toPath(), edited);
+                assertEquals(Set.of(ASSET), git.status().call().getModified());
+                assertEquals(0, GitUtils.releaseLfsFiles(work, List.of(asset), null).files());
+                assertArrayEquals(edited, Files.readAllBytes(asset.toPath()));
+                git.add().addFilepattern(ASSET).call();
+                assertEquals(Set.of(ASSET), git.status().call().getChanged());
+                assertEquals(0, GitUtils.releaseLfsFiles(work, List.of(asset), null).files());
+                assertArrayEquals(pointerBytes(pointer(edited)), indexed(repository, ASSET));
+            }
+        }
+    }
+
     @Test public void releasesSelectedAndAllFilesAndCleansOnlyRecoverableObjects() throws Exception {
         byte[] remoteData = payload(32785, 126);
         byte[] localData = payload(32671, 127);
@@ -348,11 +401,20 @@ public class GitLfsTest {
                 awaitFileIcon(files, asset, R.string.lfs_state_local);
 
                 int requestCount = lfs.server.getRequestCount();
-                confirmReleaseAll(toolbar, false);
+                assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
+                longPressRow(list);
+                await("Open the selection overflow menu", () -> main(() -> {
+                    ActionBarContextView bar = list.getRootView().findViewById(androidx.appcompat.R.id.action_mode_bar);
+                    return bar != null && bar.isShown() && bar.showOverflowMenu();
+                }));
+                clickMenuItem(app.getString(R.string.action_release_lfs));
+                confirmRelease(false);
                 awaitFileIcon(files, asset, R.string.lfs_state_cached);
+                assertTrue(main(() -> ((GitFile) list.getItemAtPosition(0)).hasState(GitFile.COMMITED)));
                 assertEquals(requestCount, lfs.server.getRequestCount());
 
-                confirmReleaseAll(toolbar, true);
+                assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
+                confirmRelease(true);
                 try (Repository repository = GitUtils.getRepository(work)) {
                     var cached = new Lfs(repository).getMediaFile(pointer.getOid());
                     await("File released and remote-backed cache removed",
@@ -433,9 +495,44 @@ public class GitLfsTest {
         }));
     }
 
-    private void confirmReleaseAll(Toolbar toolbar, boolean cleanup) throws Exception {
-        assertTrue(main(() -> toolbar.getMenu().performIdentifierAction(R.id.action_release_all_lfs, 0)));
-        await("Release all confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
+    private void longPressRow(ListView list) throws Exception {
+        int[] point = main(() -> {
+            View row = list.getChildAt(0);
+            int[] xy = new int[2];
+            row.getLocationOnScreen(xy);
+            xy[0] += row.getWidth() / 2;
+            xy[1] += row.getHeight() / 2;
+            return xy;
+        });
+        long start = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, point[0], point[1], 0);
+        instrumentation.sendPointerSync(down);
+        down.recycle();
+        try {
+            await("Long press selects the file", () -> main(list::getCheckedItemCount) == 1);
+        } finally {
+            MotionEvent up = MotionEvent.obtain(start, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, point[0], point[1], 0);
+            instrumentation.sendPointerSync(up);
+            up.recycle();
+        }
+    }
+
+    private void clickMenuItem(String label) throws Exception {
+        await("Click " + label, () -> {
+            var root = instrumentation.getUiAutomation().getRootInActiveWindow();
+            if (root == null) return false;
+            for (var node : root.findAccessibilityNodeInfosByText(label)) {
+                while (node != null) {
+                    if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+                    node = node.getParent();
+                }
+            }
+            return false;
+        });
+    }
+
+    private void confirmRelease(boolean cleanup) throws Exception {
+        await("Release confirmation", () -> main(() -> dialogView(R.id.check_lfs_clean_cache) != null));
         main(() -> {
             CheckBox clean = (CheckBox) dialogView(R.id.check_lfs_clean_cache);
             assertFalse(clean.isChecked());

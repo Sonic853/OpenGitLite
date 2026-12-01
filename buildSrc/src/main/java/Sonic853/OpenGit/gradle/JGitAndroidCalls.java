@@ -22,6 +22,7 @@ public abstract class JGitAndroidCalls implements AsmClassVisitorFactory<Instrum
     private static final String JSCH_ECDSA = "com.jcraft.jsch.jce.SignatureECDSAN";
     private static final String JSCH_PROCESS = "org.eclipse.jgit.transport.ssh.jsch.JschSession$JschProcess";
     private static final String CHANNEL_EXEC = "com/jcraft/jsch/ChannelExec";
+    private static final String WORKING_TREE = "org/eclipse/jgit/treewalk/WorkingTreeIterator";
     private static final String FUTURE = "java/util/concurrent/CompletableFuture";
     private static final Set<String> INPUT_STREAMS = Set.of("java/io/InputStream",
             "org/eclipse/jgit/util/io/SilentFileInputStream");
@@ -64,6 +65,8 @@ public abstract class JGitAndroidCalls implements AsmClassVisitorFactory<Instrum
                     };
                 }
                 boolean startingSshCommand = JSCH_PROCESS.equals(className) && "<init>".equals(name);
+                boolean checkingWorkTree = className.equals("org.eclipse.jgit.treewalk.WorkingTreeIterator")
+                        && name.equals("isModified");
                 return new MethodVisitor(api, target) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String method, String desc, boolean itf) {
@@ -81,6 +84,10 @@ public abstract class JGitAndroidCalls implements AsmClassVisitorFactory<Instrum
                         } else if (owner.equals(FUTURE) && method.equals("exceptionally")) {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, JAVA + "GitFutures", method,
                                     "(L" + FUTURE + ";" + desc.substring(1), false);
+                            return;
+                        } else if (checkingWorkTree && owner.equals(WORKING_TREE) && method.equals("compareMetadata")) {
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, "com/Sonic853/OpenGit/utils/GitLfs",
+                                    "compareWorkTreeMetadata", "(L" + WORKING_TREE + ";" + desc.substring(1), false);
                             return;
                         } else if (startingSshCommand && owner.equals(CHANNEL_EXEC)
                                 && method.equals("isConnected") && desc.equals("()Z")) {
