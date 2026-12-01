@@ -1,8 +1,6 @@
 package com.Sonic853.OpenGit.adapters;
 
 import android.content.Context;
-import android.content.SharedPreferences;
-import android.preference.PreferenceManager;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -23,11 +21,11 @@ import org.eclipse.jgit.revplot.PlotLane;
 
 public class CommitAdapter extends BaseAdapter {
     private Context mContext;
-    private final boolean mGravatar;
+    private final CommitAvatar avatars;
     private PlotCommitList<PlotLane> mPlotCommitList;
     private float mWidth;
 
-    public CommitAdapter(Context context, PlotCommitList<PlotLane> plotCommitList) {
+    public CommitAdapter(Context context, PlotCommitList<PlotLane> plotCommitList, String projectUrl) {
         this.mContext = context;
         this.mPlotCommitList = plotCommitList;
         int maxLanes = 0;
@@ -35,8 +33,7 @@ public class CommitAdapter extends BaseAdapter {
             maxLanes = Math.max(maxLanes, plotCommit.getLane().getPosition());
         }
         this.mWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, ((maxLanes + 1) * PlotLaneView.RADIUS * 2) + 4, this.mContext.getResources().getDisplayMetrics());
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        this.mGravatar = preferences.getBoolean("pref_gravatar", true);
+        avatars = new CommitAvatar(projectUrl, true);
     }
 
     @Override
@@ -92,12 +89,7 @@ public class CommitAdapter extends BaseAdapter {
         }
         plotLane.invalidate();
         ImageView photo = convertView.findViewById(R.id.image_photo);
-        if (this.mGravatar) {
-            photo.setVisibility(View.VISIBLE);
-            CommitAvatar.load(photo, plotCommit.getAuthorIdent().getEmailAddress(), R.drawable.img_default_photo);
-        } else {
-            photo.setVisibility(View.GONE);
-        }
+        avatars.load(photo, plotCommit);
         return convertView;
     }
 

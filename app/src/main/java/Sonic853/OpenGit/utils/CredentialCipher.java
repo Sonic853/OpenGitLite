@@ -61,18 +61,26 @@ public final class CredentialCipher {
     }
 
     public static String sealPassword(String password) {
-        if (password == null || password.isEmpty()) return null;
-        byte[] bytes = password.getBytes(StandardCharsets.UTF_8);
+        return sealText(password, "password");
+    }
+
+    public static String openPassword(String sealed) {
+        return openText(sealed, "password");
+    }
+
+    static String sealText(String value, String purpose) {
+        if (value == null || value.isEmpty()) return null;
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         try {
-            return seal(bytes, "password");
+            return seal(bytes, purpose);
         } finally {
             Arrays.fill(bytes, (byte) 0);
         }
     }
 
-    public static String openPassword(String sealed) {
+    static String openText(String sealed, String purpose) {
         if (sealed == null) return "";
-        byte[] bytes = open(sealed, "password");
+        byte[] bytes = open(sealed, purpose);
         try {
             return new String(bytes, StandardCharsets.UTF_8);
         } finally {

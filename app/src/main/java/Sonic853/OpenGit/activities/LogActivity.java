@@ -8,7 +8,6 @@ import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.AdapterView;
-import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.Toast;
 import com.Sonic853.OpenGit.R;
@@ -67,7 +66,7 @@ public class LogActivity extends UpdatableActivity {
                 LogActivity.this.findViewById(R.id.progress).setVisibility(View.GONE);
                 if (result != null) {
                     ListView listLog2 = (ListView) LogActivity.this.findViewById(R.id.list_log);
-                    listLog2.setAdapter((ListAdapter) new CommitAdapter(LogActivity.this, result));
+                    listLog2.setAdapter(new CommitAdapter(LogActivity.this, result, LogActivity.this.mProject.getUrl()));
                 } else {
                     Toast.makeText(LogActivity.this, R.string.error_log, Toast.LENGTH_SHORT).show();
                     LogActivity.this.finish();

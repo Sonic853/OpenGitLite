@@ -1,9 +1,7 @@
 package com.Sonic853.OpenGit.activities;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.preference.PreferenceManager;
 import androidx.appcompat.widget.Toolbar;
 import android.util.Log;
 import android.view.Menu;
@@ -75,11 +73,8 @@ public class CommitActivity extends UpdatableActivity {
                 }
             }
         });
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
-        if (preferences.getBoolean("pref_gravatar", true)) {
-            ImageView photo = findViewById(R.id.image_photo);
-            CommitAvatar.load(photo, mCommit.getAuthorIdent().getEmailAddress(), 0);
-        }
+        ImageView photo = findViewById(R.id.image_photo);
+        new CommitAvatar(mProject.getUrl(), false).load(photo, mCommit);
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
     }
 

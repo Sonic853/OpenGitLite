@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Build;
 import android.os.StrictMode;
+import android.util.Log;
 import coil3.ComponentRegistry;
 import coil3.ImageLoader;
 import coil3.SingletonImageLoader;
@@ -16,9 +17,20 @@ import com.Sonic853.OpenGit.services.GitService;
 import com.Sonic853.OpenGit.utils.Appearance;
 import com.Sonic853.OpenGit.utils.GitLfs;
 import com.Sonic853.OpenGit.utils.NetworkProxy;
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.Locale;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 import kotlin.jvm.JvmClassMappingKt;
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import org.eclipse.jgit.nls.NLS;
 
@@ -52,11 +64,40 @@ public class OpenGitLite extends Application implements SingletonImageLoader.Fac
     @Override
     public ImageLoader newImageLoader(Context context) {
         OkHttpClient client = new OkHttpClient();
-        Call.Factory calls = request -> NetworkProxy.current().configure(client).newCall(request);
+        OkHttpClient avatarClient = legacyAvatarClient(context, client);
+        Call.Factory calls = request -> {
+            HttpUrl url = request.url();
+            boolean githubAvatar = url.isHttps() && url.port() == 443 && "avatars.githubusercontent.com".equals(url.host());
+            return NetworkProxy.current().configure(githubAvatar ? avatarClient : client).newCall(request);
+        };
         return new ImageLoader.Builder(context)
                 .components(new ComponentRegistry.Builder()
                         .add(OkHttpNetworkFetcher.factory(calls), JvmClassMappingKt.getKotlinClass(Uri.class))
                         .build())
                 .build();
+    }
+
+    private static OkHttpClient legacyAvatarClient(Context context, OkHttpClient client) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) return client;
+        // Android 6/7.0 lack the root used by the avatar CDN. Use the official
+        // https://letsencrypt.org/certs/isrgrootx1.pem only for that HTTPS host.
+        try (InputStream pem = context.getResources().openRawResource(R.raw.isrg_root_x1)) {
+            KeyStore roots = KeyStore.getInstance(KeyStore.getDefaultType());
+            roots.load(null);
+            int index = 0;
+            for (X509Certificate root : client.x509TrustManager().getAcceptedIssuers()) {
+                roots.setCertificateEntry("system-" + index++, root);
+            }
+            roots.setCertificateEntry("isrg-root-x1", CertificateFactory.getInstance("X.509").generateCertificate(pem));
+            TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            factory.init(roots);
+            X509TrustManager trust = (X509TrustManager) factory.getTrustManagers()[0];
+            SSLContext tls = SSLContext.getInstance("TLS");
+            tls.init(null, new TrustManager[]{trust}, null);
+            return client.newBuilder().sslSocketFactory(tls.getSocketFactory(), trust).followRedirects(false).build();
+        } catch (GeneralSecurityException | IOException e) {
+            Log.w("OpenGitLite", "Could not load the GitHub avatar CA", e);
+            return client;
+        }
     }
 }

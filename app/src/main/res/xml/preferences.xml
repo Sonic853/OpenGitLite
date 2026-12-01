@@ -8,6 +8,7 @@
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/pref_network">
         <Preference android:title="@string/pref_proxy" android:key="pref_network_proxy" />
+        <Preference android:title="@string/pref_github_token" android:key="pref_github_token" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/pref_git_lfs">
         <EditTextPreference android:title="@string/pref_lfs_download_threshold"
@@ -24,7 +25,7 @@
             android:entries="@array/appearance_palettes" android:entryValues="@array/appearance_palette_values" android:defaultValue="classic"
             android:negativeButtonText="@string/button_cancel" />
         <SwitchPreference android:title="@string/pref_use_roboto" android:key="pref_roboto_font" android:defaultValue="true" />
-        <SwitchPreference android:title="@string/pref_show_gravatar" android:key="pref_gravatar" android:defaultValue="true" />
+        <SwitchPreference android:title="@string/pref_show_avatars" android:key="pref_gravatar" android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/pref_paths">
         <Preference android:title="@string/pref_default_path" android:key="pref_default_directory" android:dialogTitle="@string/pref_default_path" />

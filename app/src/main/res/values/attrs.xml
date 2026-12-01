@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <item name="commit_avatar_binding" type="id" />
     <attr name="appearanceSelectionBackground" format="color" />
     <attr name="appearanceFabBackground" format="color" />
     <declare-styleable name="FlowLayout">

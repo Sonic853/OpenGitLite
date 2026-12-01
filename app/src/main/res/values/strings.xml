@@ -287,6 +287,12 @@
     <string name="pref_appearance">外观</string>
     <string name="pref_network">网络</string>
     <string name="pref_proxy">代理</string>
+    <string name="pref_github_token">GitHub 令牌</string>
+    <string name="github_token_anonymous">未设置 · 使用匿名请求</string>
+    <string name="github_token_saved">已保存 · 用于查询提交头像</string>
+    <string name="github_token_description">留空并保存可使用匿名请求。查看私有仓库的提交头像时，令牌需有该仓库的内容读取权限。</string>
+    <string name="error_github_token">请输入有效的令牌，请勿包含空格或换行</string>
+    <string name="error_save_github_token">无法保存 GitHub 令牌</string>
     <string name="proxy_type">代理类型</string>
     <string name="proxy_system">跟随系统</string>
     <string name="proxy_direct">直连</string>
@@ -300,7 +306,7 @@
     <string name="pref_lfs_download_threshold_summary">%1$d MB。打开超过此大小的未缓存文件时先询问。</string>
     <string name="default_lfs_download_threshold_mb" translatable="false">50</string>
     <string name="pref_use_roboto">使用 Roboto 字体</string>
-    <string name="pref_show_gravatar">显示 Gravatar 头像</string>
+    <string name="pref_show_avatars">显示提交作者头像</string>
     <string name="pref_paths">路径设置</string>
     <string name="pref_default_path">默认仓库路径</string>
 
